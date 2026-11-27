@@ -51,7 +51,7 @@ describe('words and numbers', () => {
 });
 
 describe('a run on screen', () => {
-  it('keeps the newest output and its step, then the end', () => {
+  it('keeps the newest output and its step, then the end', async () => {
     live.runs.x = { action: 'build', step: 0, lines: [], started: Date.now(), ended: null };
     for (let i = 0; i < 450; i++) line({ id: 'x', line: 'line ' + i, step: i > 100 ? 2 : 1 });
     expect(live.runs.x.lines.length).toBe(400);
@@ -60,6 +60,9 @@ describe('a run on screen', () => {
     line({ id: 'x', line: 'late', step: 1 });
     expect(live.runs.x.step).toBe(2);
     end({ id: 'x', action: 'build', ok: true, secs: 300, msg: '' });
+    // The end shows once the apps have been read again (so the card never shows the old state).
+    expect(live.runs.x.ended).toBeNull();
+    await new Promise((r) => setTimeout(r, 0));
     expect(live.runs.x.ended).toEqual({ ok: true, secs: 300, msg: '' });
     line({ id: 'x', line: 'after the end', step: 3 });
     expect(live.runs.x.lines.at(-1)).toBe('late');

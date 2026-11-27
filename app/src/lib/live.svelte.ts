@@ -61,8 +61,11 @@ export function line(p: { id: string; line: string; step: number }): void {
 
 export function end(p: { id: string; action: Action; ok: boolean; secs: number; msg: string }): void {
   const r = live.runs[p.id] ?? (live.runs[p.id] = fresh(p.action));
-  r.ended = { ok: p.ok, secs: p.secs, msg: p.msg };
-  void refresh();
+  /* Read the apps again first, then show the end: otherwise the card shows the old state for a moment (after
+     Link and get latest, the "isn't linked yet" note came back, as if it wanted linking again). */
+  void refresh().finally(() => {
+    r.ended = { ok: p.ok, secs: p.secs, msg: p.msg };
+  });
 }
 
 /** The finished run's box goes away. */

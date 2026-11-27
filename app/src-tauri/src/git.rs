@@ -277,7 +277,14 @@ pub fn get_latest(p: &Project, say: &dyn Fn(&str)) -> Result<(), String> {
     if mine > 0 {
         let label = format!("Fuwa Dev kept these before Get latest ({})", today());
         say(&format!("Keeping your {mine} changed file{} aside in git's stash: \"{label}\"", if mine == 1 { "" } else { "s" }));
-        run(&["stash", "push", "--quiet", "-m", &label], QUICK)?;
+        // A stash is saved like a commit, so git wants a name and email. Many PCs never set one (git then stops
+        // with "Please tell me who you are"); Fuwa Dev lends its own for this one command, and leaves git's settings alone.
+        let mut args: Vec<&str> = Vec::new();
+        if run(&["config", "user.email"], QUICK).map(|e| e.trim().is_empty()).unwrap_or(true) {
+            args.extend(["-c", "user.name=Fuwa Dev", "-c", "user.email=fuwa-dev@localhost"]);
+        }
+        args.extend(["stash", "push", "--quiet", "-m", &label]);
+        run(&args, QUICK)?;
     }
     say("Getting the latest");
     let before = run(&["rev-parse", "HEAD"], QUICK)?;
@@ -386,6 +393,14 @@ mod tests {
         };
         if Command::new("git").arg("--version").output().is_err() {
             return;
+        }
+        // Like a fresh Windows PC: no name or email set up for git, and no system settings.
+        let empty = std::env::temp_dir().join(format!("fuwa-dev-gitconfig-{}", std::process::id()));
+        std::fs::write(&empty, "").unwrap();
+        // SAFETY: the only test that runs git; nothing else reads these.
+        unsafe {
+            std::env::set_var("GIT_CONFIG_GLOBAL", &empty);
+            std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
         }
         let root = std::env::temp_dir().join(format!("fuwa-dev-git-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
