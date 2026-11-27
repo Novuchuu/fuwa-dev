@@ -294,22 +294,21 @@ pub fn run_action(app: &AppHandle, p: &Project, which: &str) -> Result<(), Strin
         return start_job(app, p, "pull", steps, Box::new(move |say: &dyn Fn(&str)| crate::git::get_latest(&p2, say)));
     }
     let a = p.manifest.action(which).ok_or("No such action.")?.clone();
-    let shared = crate::git::shared_dirs(p);
-    if !shared.is_empty() {
-        return build_with_shared(app, p, which, &a, &shared);
-    }
-    if which == "pc" {
-        return update_pc(app, p);
-    }
-    start(app, p, which, shell(p, &a), a.steps.clone(), None)
+    build(app, p, which, &a)
 }
 
-/// An app that builds with a folder next to it (Fuwa Plan with fuwa-core): bring that folder up to GitHub first,
-/// so the build never uses an old fuwa-core, then build as usual. If the folder can't be updated (no internet),
-/// it says so and builds with what's there.
-fn build_with_shared(app: &AppHandle, p: &Project, which: &str, a: &projects::Action, shared: &[PathBuf]) -> Result<(), String> {
+/// Build release, Build APK, Update this PC. Before the command:
+/// - folders the app builds with (Fuwa Plan's fuwa-core) are brought up to GitHub, so a build never uses an old
+///   one (if that fails, e.g. no internet, it says so and builds with what's there);
+/// - for the Android builds, Gradle's helper from an earlier build is stopped (`gradlew --stop`): it keeps the
+///   Android build folder open, and the next build then fails with "AccessDeniedException".
+fn build(app: &AppHandle, p: &Project, which: &str, a: &projects::Action) -> Result<(), String> {
+    let shared = crate::git::shared_dirs(p);
     let names: Vec<String> = shared.iter().filter_map(|d| d.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
-    let mut steps = vec![("bringing it up to date first".to_string(), short_step(&names.join(", ")))];
+    let mut steps = Vec::new();
+    if !names.is_empty() {
+        steps.push(("bringing it up to date first".to_string(), short_step(&names.join(", "))));
+    }
     steps.extend(a.steps.iter().cloned());
     if which == "pc" {
         steps.push(("Installing".into(), "Installing".into()));
@@ -317,9 +316,16 @@ fn build_with_shared(app: &AppHandle, p: &Project, which: &str, a: &projects::Ac
     let id = p.dir.to_string_lossy().into_owned();
     let (p2, a2, which2) = (p.clone(), a.clone(), which.to_string());
     start_job(app, p, which, steps, Box::new(move |say: &dyn Fn(&str)| {
-        if let Err(e) = crate::git::catch_up_shared(&p2, say) {
-            say(&format!("Couldn't update it ({e}) Building with the copy that's here."));
+        if !shared.is_empty() {
+            if let Err(e) = crate::git::catch_up_shared(&p2, say) {
+                say(&format!("Couldn't update it ({e}) Building with the copy that's here."));
+            }
         }
+        let android = which2 != "pc";
+        if android {
+            gradle_stop(&p2, &id, say);
+        }
+        let started = SystemTime::now();
         let mut cmd = shell(&p2, &a2);
         with_tools(&mut cmd);
         projects::hide_window(&mut cmd);
@@ -328,8 +334,25 @@ fn build_with_shared(app: &AppHandle, p: &Project, which: &str, a: &projects::Ac
         if let Some(r) = running().lock().unwrap().get_mut(&id) {
             r.0 = child.id(); // Stop works from here on.
         }
-        let ok = read_until_exit(child, say).map(|s| s.success()).unwrap_or(false);
+        let locked = std::cell::Cell::new(false);
+        let watch = |l: &str| {
+            if looks_locked(l) {
+                locked.set(true);
+            }
+            say(l);
+        };
+        let ok = read_until_exit(child, &watch).map(|s| s.success()).unwrap_or(false);
         if !ok {
+            // build-apk.bat writes Gradle's output to apk\build-log.txt, so look there too.
+            let apk_log = p2.dir.join("apk").join("build-log.txt");
+            let fresh = std::fs::metadata(&apk_log).and_then(|m| m.modified()).map(|t| t >= started).unwrap_or(false);
+            if fresh && std::fs::read_to_string(&apk_log).map(|t| t.lines().any(looks_locked)).unwrap_or(false) {
+                locked.set(true);
+            }
+            if locked.get() && android {
+                gradle_stop(&p2, &id, say);
+                return Err(LOCKED.into());
+            }
             return Err("It stopped with an error. The end of the log says why.".into());
         }
         if which2 == "pc" {
@@ -339,17 +362,66 @@ fn build_with_shared(app: &AppHandle, p: &Project, which: &str, a: &projects::Ac
     }))
 }
 
-fn short_step(s: &str) -> String {
-    s.chars().take(30).collect()
+const LOCKED: &str = "Windows wouldn't let the Android build use its folder: a Gradle helper left over from an earlier \
+                      build still had it open. Fuwa Dev has stopped it now, so press Build again.";
+
+/// A line saying a file or folder was locked by another program (Gradle's daemon, usually).
+fn looks_locked(line: &str) -> bool {
+    line.contains("AccessDeniedException") || line.contains("being used by another process") || line.contains("Unable to delete directory")
 }
 
-/// Update this PC: build the Windows installer, close the app if it's open, install over it quietly and open it again.
-fn update_pc(app: &AppHandle, p: &Project) -> Result<(), String> {
-    let a = p.manifest.pc.clone();
-    let mut steps = a.steps.clone();
-    steps.push(("Installing".into(), "Installing".into()));
-    let p2 = p.clone();
-    start(app, p, "pc", shell(p, &a), steps, Some(Box::new(move |say: &dyn Fn(&str)| install(&p2, say))))
+/// Stop Gradle's background helpers (`gradlew --stop` in the app's Android folder), unless another app is building
+/// right now: they share the helper, and stopping it would break that build. Never fails the run.
+fn gradle_stop(p: &Project, id: &str, say: &dyn Fn(&str)) {
+    let android = p.dir.join("app").join("src-tauri").join("gen").join("android");
+    let wrapper = android.join(if cfg!(windows) { "gradlew.bat" } else { "gradlew" });
+    if !wrapper.is_file() {
+        return;
+    }
+    let others = running().lock().unwrap().iter().any(|(k, (_, a))| k != id && matches!(a.as_str(), "build" | "apk"));
+    if others {
+        say("Another app is building for Android, so Gradle's helper is left running.");
+        return;
+    }
+    say("Stopping Gradle's leftover helper, so the Android build folder is free");
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("cmd.exe");
+        c.arg("/d").arg("/c").raw_arg("gradlew.bat --stop");
+        c
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let mut c = Command::new("sh");
+        c.arg(&wrapper).arg("--stop");
+        c
+    };
+    cmd.current_dir(&android);
+    // The same Java build-apk.bat uses, if none is set.
+    if std::env::var_os("JAVA_HOME").is_none() {
+        let jbr = PathBuf::from(r"C:\Program Files\Android\Android Studio\jbr");
+        if jbr.is_dir() {
+            cmd.env("JAVA_HOME", jbr);
+        }
+    }
+    with_tools(&mut cmd);
+    projects::hide_window(&mut cmd);
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Ok(mut child) = cmd.spawn() {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(60) {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let _ = child.kill();
+    }
+}
+
+fn short_step(s: &str) -> String {
+    s.chars().take(30).collect()
 }
 
 fn newest_setup(dir: &Path) -> Option<PathBuf> {
@@ -497,6 +569,13 @@ mod tests {
         let mut bad = Command::new("sh");
         bad.arg("-c").arg("echo oops >&2; exit 3").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         assert!(!read_until_exit(bad.spawn().unwrap(), &|_| {}).unwrap().success());
+    }
+
+    #[test]
+    fn a_locked_folder_is_recognised() {
+        assert!(looks_locked("java.nio.file.AccessDeniedException: C:\\Users\\Owner\\Documents\\fuwa-focus\\app\\src-tauri\\gen\\android\\app\\build\\x"));
+        assert!(looks_locked("The process cannot access the file because it is being used by another process."));
+        assert!(!looks_locked("BUILD SUCCESSFUL in 2m"));
     }
 
     #[test]
