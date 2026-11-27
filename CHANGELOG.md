@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.3 (27 November 2026)
+
+- The APK "Access denied" error came back with 0.2.2 (Note 0.3.1): the locked folder was an empty one Gradle makes
+  again each build, held open by another program, not by Gradle. Android builds now clear Gradle's generated
+  folders first, trying for a few seconds if something holds them.
+- If it's still locked, the message names the likely cause. When Google Drive, OneDrive or Dropbox is backing up the
+  app's folder, it says so and suggests pausing it while building.
+
 ## 0.2.2 (27 November 2026)
 
 - Build release and Build APK stop Gradle's leftover helper first (`gradlew --stop`). It kept the Android build

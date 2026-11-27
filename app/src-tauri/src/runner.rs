@@ -324,6 +324,7 @@ fn build(app: &AppHandle, p: &Project, which: &str, a: &projects::Action) -> Res
         let android = which2 != "pc";
         if android {
             gradle_stop(&p2, &id, say);
+            clear_generated(&p2, say)?;
         }
         let started = SystemTime::now();
         let mut cmd = shell(&p2, &a2);
@@ -351,7 +352,7 @@ fn build(app: &AppHandle, p: &Project, which: &str, a: &projects::Action) -> Res
             }
             if locked.get() && android {
                 gradle_stop(&p2, &id, say);
-                return Err(LOCKED.into());
+                return Err(locked_message(&p2));
             }
             return Err("It stopped with an error. The end of the log says why.".into());
         }
@@ -362,8 +363,64 @@ fn build(app: &AppHandle, p: &Project, which: &str, a: &projects::Action) -> Res
     }))
 }
 
-const LOCKED: &str = "Windows wouldn't let the Android build use its folder: a Gradle helper left over from an earlier \
-                      build still had it open. Fuwa Dev has stopped it now, so press Build again.";
+/// Why Windows might refuse the Android build its own folder, in words a person can act on. Something else has a
+/// file in it open: most often a program backing up or syncing Documents (it reads every new build file), an
+/// editor with the folder open, or antivirus scanning it.
+fn locked_message(p: &Project) -> String {
+    let mut s = String::from("Windows wouldn't let the Android build change its own folder, because another program had it open. ");
+    match syncer(p) {
+        Some(name) => s.push_str(&format!(
+            "{name} is backing up this folder, and that's the most likely one: pause it while you build \
+             (or move the app folders somewhere it doesn't back up). "
+        )),
+        None => s.push_str("Often that's a backup or sync program, an editor with the folder open, or antivirus. "),
+    }
+    s.push_str("Then press Build again.");
+    s
+}
+
+/// A backup or sync program that's watching the app's folder, from the traces it leaves.
+pub fn syncer(p: &Project) -> Option<&'static str> {
+    let path = p.dir.to_string_lossy().to_lowercase();
+    if path.contains("onedrive") {
+        return Some("OneDrive");
+    }
+    if path.contains("dropbox") {
+        return Some("Dropbox");
+    }
+    // Google Drive for desktop leaves ".tmp.driveupload" folders in what it backs up.
+    let mut at = Some(p.dir.as_path());
+    for _ in 0..3 {
+        let Some(d) = at else { break };
+        if d.join(".tmp.driveupload").exists() || d.join(".tmp.drivedownload").exists() {
+            return Some("Google Drive");
+        }
+        at = d.parent();
+    }
+    None
+}
+
+/// Before an Android build: take away the folders Gradle makes again from scratch (`build/generated`), which is
+/// where it trips when something else has them open. Tries a few times, since a backup program lets go after a
+/// moment. If they still can't go, stop here with the reason rather than fail halfway through the build.
+fn clear_generated(p: &Project, say: &dyn Fn(&str)) -> Result<(), String> {
+    let dir = p.dir.join("app").join("src-tauri").join("gen").join("android").join("app").join("build").join("generated");
+    if !dir.exists() {
+        return Ok(());
+    }
+    for attempt in 0..5 {
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => return Ok(()),
+            Err(_) if !dir.exists() => return Ok(()),
+            Err(_) if attempt < 4 => std::thread::sleep(Duration::from_secs(2)),
+            Err(e) => {
+                say(&format!("Couldn't clear {}: {e}", dir.display()));
+                return Err(locked_message(p));
+            }
+        }
+    }
+    Ok(())
+}
 
 /// A line saying a file or folder was locked by another program (Gradle's daemon, usually).
 fn looks_locked(line: &str) -> bool {
@@ -569,6 +626,28 @@ mod tests {
         let mut bad = Command::new("sh");
         bad.arg("-c").arg("echo oops >&2; exit 3").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         assert!(!read_until_exit(bad.spawn().unwrap(), &|_| {}).unwrap().success());
+    }
+
+    #[test]
+    fn a_backup_program_is_named() {
+        let root = std::env::temp_dir().join(format!("fuwa-dev-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let d = root.join("fuwa-note");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("fuwa-app.json"), r#"{"slug":"fuwa-note"}"#).unwrap();
+        let p = projects::load(&d).unwrap();
+        assert_eq!(syncer(&p), None);
+        assert!(locked_message(&p).contains("backup or sync program"));
+        std::fs::create_dir_all(root.join(".tmp.driveupload")).unwrap();
+        assert_eq!(syncer(&p), Some("Google Drive"));
+        assert!(locked_message(&p).contains("Google Drive is backing up"));
+        // Clearing the generated folders before a build.
+        let made = d.join("app/src-tauri/gen/android/app/build/generated/source/buildConfig/universal/release/app/fuwanote");
+        std::fs::create_dir_all(&made).unwrap();
+        clear_generated(&p, &|_| {}).unwrap();
+        assert!(!d.join("app/src-tauri/gen/android/app/build/generated").exists());
+        assert!(d.join("app/src-tauri/gen/android/app/build").exists(), "only the generated part goes");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
