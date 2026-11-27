@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { took, when, gitWords, progress } from '$lib/fmt';
+import { took, when, gitWords, gitNote, progress } from '$lib/fmt';
 import { live, line, end, dismiss } from '$lib/live.svelte';
 import type { AppInfo } from '$lib/api';
 
+const g = (x: Partial<AppInfo['git']>): AppInfo['git'] => ({ linked: true, changes: 0, files: [], ahead: 0, behind: 0, branch: 'main', looked: 0, look_error: '', ...x });
 const app = (git: AppInfo['git']): AppInfo => ({ id: 'x', name: 'Fuwa Note', slug: 'fuwa-note', color: '#6b5a9c', tint: '#e6e1f2', icon: null, version: '0.2.0', repo: 'Novuchuu/fuwa-note', git, files: [], built: 0, running: '', usual: {}, steps: {}, recent: [] });
 
 describe('words and numbers', () => {
@@ -19,10 +20,23 @@ describe('words and numbers', () => {
     expect(when(0, now)).toBe('');
   });
   it('says where an app stands against GitHub', () => {
-    expect(gitWords(app({ linked: false, changes: 0, ahead: 0 }))).toEqual({ text: 'Not linked to GitHub', warn: false });
-    expect(gitWords(app({ linked: true, changes: 0, ahead: 0 })).text).toBe('Same as GitHub');
-    expect(gitWords(app({ linked: true, changes: 1, ahead: 0 }))).toEqual({ text: '1 change not on GitHub', warn: true });
-    expect(gitWords(app({ linked: true, changes: 2, ahead: 1 })).text).toBe('3 changes not on GitHub');
+    expect(gitWords(app(g({ linked: false })))).toEqual({ text: 'Not linked to GitHub', warn: true });
+    expect(gitWords(app(g({}))).text).toBe('Same as GitHub');
+    expect(gitWords(app(g({ changes: 1 })))).toEqual({ text: '1 change not on GitHub', warn: true });
+    expect(gitWords(app(g({ changes: 2, ahead: 1 }))).text).toBe('3 changes not on GitHub');
+    expect(gitWords(app(g({ behind: 3, changes: 2 })))).toEqual({ text: 'GitHub has 3 newer updates', warn: true });
+    // A file the build changed (Cargo.lock) isn't counted: the backend leaves it out of `changes`.
+    expect(gitWords(app(g({ files: [{ path: 'app/src-tauri/Cargo.lock', build: true }] }))).text).toBe('Same as GitHub');
+    expect(gitWords(app(g({ look_error: 'offline' }))).text).toBe("Couldn't check GitHub");
+  });
+  it('offers Get latest when the folder is behind or differs', () => {
+    expect(gitNote(app(g({})))).toBeNull();
+    expect(gitNote(app(g({ behind: 1 })))).toEqual({ text: 'GitHub has 1 newer update.', fix: 'Get latest' });
+    expect(gitNote(app(g({ behind: 3, changes: 44 })))?.text).toBe('GitHub has 3 newer updates, and this folder has 44 changed files. Get latest keeps yours aside.');
+    expect(gitNote(app(g({ changes: 44 })))?.fix).toBe("Use GitHub's");
+    expect(gitNote(app(g({ ahead: 2, behind: 1 })))?.fix).toBe('');
+    expect(gitNote(app(g({ linked: false })))?.fix).toBe('Link and get latest');
+    expect(gitNote({ ...app(g({ linked: false })), repo: '' })).toBeNull();
   });
   it('estimates what is left from earlier runs, or from the steps', () => {
     expect(progress(60, 360, 0, 4)).toEqual({ pct: (60 / 360) * 100, left: 'about 5 min left' });

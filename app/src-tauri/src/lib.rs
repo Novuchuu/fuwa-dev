@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
+mod git;
 mod projects;
 mod runner;
 
@@ -54,7 +55,7 @@ struct AppInfo {
     icon: Option<String>,
     version: String,
     repo: String,
-    git: projects::GitState,
+    git: git::GitState,
     files: Vec<projects::ReleaseFile>,
     /// When this version's release files were last built (seconds since 1970), 0 if not yet.
     built: u64,
@@ -72,7 +73,7 @@ fn info(app: &tauri::AppHandle, p: &Project, all: &[runner::Run]) -> AppInfo {
     let version = projects::read_version(p);
     let files = projects::release_files(p, &version);
     let built = files.iter().map(|f| f.built).max().unwrap_or(0);
-    let actions = ["build", "apk", "pc", "publish"];
+    let actions = ["build", "apk", "pc", "publish", "pull"];
     let usual = actions.iter().map(|a| (a.to_string(), runner::usual_secs(all, &id, a))).collect();
     let mut steps: std::collections::HashMap<String, Vec<String>> =
         ["build", "apk", "pc"].iter().map(|a| (a.to_string(), p.manifest.action(a).map(|x| x.steps.iter().map(|s| s.1.clone()).collect()).unwrap_or_default())).collect();
@@ -80,6 +81,7 @@ fn info(app: &tauri::AppHandle, p: &Project, all: &[runner::Run]) -> AppInfo {
         pc.push("Installing".into());
     }
     steps.insert("publish".into(), vec!["Published".into()]);
+    steps.insert("pull".into(), vec!["Checking GitHub".into(), "Getting the latest".into()]);
     let recent = all.iter().rev().filter(|r| r.app == id).take(6).cloned().collect();
     let _ = app;
     AppInfo {
@@ -89,7 +91,10 @@ fn info(app: &tauri::AppHandle, p: &Project, all: &[runner::Run]) -> AppInfo {
         tint: p.manifest.tint.clone(),
         icon: projects::icon_data_url(p),
         repo: p.manifest.repo.clone(),
-        git: projects::git_state(&p.dir),
+        git: {
+            git::look_soon(&p.dir, false);
+            git::state(&p.dir)
+        },
         running: runner::busy(&id).unwrap_or_default(),
         version,
         files,
@@ -108,7 +113,7 @@ fn apps(app: tauri::AppHandle) -> Vec<AppInfo> {
     projects::scan(&roots(&app)).iter().map(|p| info(&app, p, &all)).collect()
 }
 
-/// Build release ("build"), Build APK ("apk") or Update this PC ("pc").
+/// Build release ("build"), Build APK ("apk"), Update this PC ("pc") or Get latest ("pull").
 #[tauri::command(async)]
 fn run(app: tauri::AppHandle, id: String, action: String) -> Result<(), String> {
     let p = find(&app, &id)?;
@@ -145,7 +150,7 @@ fn publish(app: tauri::AppHandle, id: String) -> Result<(), String> {
 #[tauri::command(async)]
 fn last_log(app: tauri::AppHandle, id: String, action: String) -> Result<String, String> {
     let p = find(&app, &id)?;
-    if !["build", "apk", "pc", "publish"].contains(&action.as_str()) {
+    if !["build", "apk", "pc", "publish", "pull"].contains(&action.as_str()) {
         return Err("No such log.".into());
     }
     let text = std::fs::read(runner::log_path(&app, &p, &action)).map_err(|_| "No log yet.".to_string())?;
@@ -167,7 +172,7 @@ fn open(app: tauri::AppHandle, id: String, what: String) -> Result<(), String> {
             let d = projects::release_dir(&p, &projects::read_version(&p));
             if d.is_dir() { d } else { p.dir.clone() }
         }
-        a @ ("build" | "apk" | "pc" | "publish") => runner::log_path(&app, &p, a),
+        a @ ("build" | "apk" | "pc" | "publish" | "pull") => runner::log_path(&app, &p, a),
         _ => return Err("Nothing to open.".into()),
     };
     if !target.exists() {
@@ -210,6 +215,20 @@ fn add_app(app: tauri::AppHandle) -> Result<String, String> {
     Ok(found[0].manifest.name.clone())
 }
 
+/// Look at GitHub now for every app (the page's "Check GitHub").
+#[tauri::command(async)]
+fn look_now(app: tauri::AppHandle) {
+    for p in projects::scan(&roots(&app)) {
+        git::look_soon(&p.dir, true);
+    }
+}
+
+/// Open a window that installs the GitHub CLI ("install") or signs it in ("signin").
+#[tauri::command(async)]
+fn gh_setup(what: String) -> Result<(), String> {
+    git::gh_setup(&what)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run_app() {
     tauri::Builder::default()
@@ -222,7 +241,7 @@ pub fn run_app() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![apps, run, stop, set_version, publish_plan, publish, last_log, open, add_app])
+        .invoke_handler(tauri::generate_handler![apps, run, stop, set_version, publish_plan, publish, last_log, open, add_app, look_now, gh_setup])
         .run(tauri::generate_context!())
         .expect("error while running Fuwa Dev");
 }

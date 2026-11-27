@@ -41,11 +41,31 @@ run as written, like the scripts in a package.json, so only put a fuwa-app.json 
 
 **Add an app** on a folder with no `fuwa-app.json` writes one from its `app/package.json` and `tauri.conf.json`.
 
+## Keeping a folder the same as GitHub
+
+Fuwa Dev builds whatever is in the folder on this PC, so the folder needs GitHub's newest code first. Every few
+minutes it looks at GitHub (`git fetch`, which only downloads; it never changes your files). When the folder isn't
+the same as GitHub, the card shows a note:
+
+| Note | What the button does |
+| --- | --- |
+| GitHub has N newer updates | **Get latest**: brings the folder up to GitHub's main |
+| This folder has N changed files | **Use GitHub's**: the same, for a folder whose files are old or edited |
+| This folder isn't linked to GitHub yet | **Link and get latest**: makes it a git folder of the app's repo, then the same |
+| This folder has N commits that GitHub doesn't | Nothing to press: those need putting on GitHub first |
+
+Get latest first puts back files that builds change by themselves (Cargo.lock, package-lock.json, gradlew; the
+next build makes them again). Any other changed files are kept in git's **stash**, a safe shelf inside the folder's
+git: `git stash list` shows them, and `git stash pop` brings the newest back. Then it moves the folder up to GitHub.
+It never deletes files GitHub doesn't have (like `release\` or `signing\`).
+
 ## Publish
 
-Uses the GitHub CLI (`winget install GitHub.cli`, then `gh auth login` once), like the apps' `make-release.bat`:
-a release `v<version>` on `main` with the release files and the changelog section as notes. It shows everything
-first and needs a press of **Publish**.
+Uses the GitHub CLI, like the apps' `make-release.bat`: a release `v<version>` on `main` with the release files and
+the changelog section as notes. It shows everything first and needs a press of **Publish**. If the GitHub CLI isn't
+installed or signed in, the sheet says so and has a button that opens the one-time step in a window
+(`winget install GitHub.cli`, `gh auth login`); then press **Check again**. It also won't publish while the folder
+differs from GitHub, because the release is tagged on GitHub's main and should match it.
 
 ## Where Fuwa Dev keeps things
 

@@ -1,9 +1,9 @@
 /* Small words and numbers for the page. */
 import type { Action, AppInfo } from './api';
 
-export const LABEL: Record<Action, string> = { build: 'Build release', apk: 'Build APK', pc: 'Update this PC', publish: 'Publish' };
-export const DONE: Record<Action, string> = { build: 'Built', apk: 'Built the APK', pc: 'Updated this PC', publish: 'Published' };
-export const RUNNING: Record<Action, string> = { build: 'Building', apk: 'Building the APK', pc: 'Updating this PC', publish: 'Publishing' };
+export const LABEL: Record<Action, string> = { build: 'Build release', apk: 'Build APK', pc: 'Update this PC', publish: 'Publish', pull: 'Get latest' };
+export const DONE: Record<Action, string> = { build: 'Built', apk: 'Built the APK', pc: 'Updated this PC', publish: 'Published', pull: 'Got the latest' };
+export const RUNNING: Record<Action, string> = { build: 'Building', apk: 'Building the APK', pc: 'Updating this PC', publish: 'Publishing', pull: 'Getting the latest' };
 
 /** "today 14:20", "yesterday 9:05", "Nov 23". `ms` since 1970. */
 export function when(ms: number, now = Date.now()): string {
@@ -25,12 +25,33 @@ export function took(secs: number): string {
   return Math.floor(m / 60) + ' h ' + (m % 60) + ' min';
 }
 
+const files = (n: number) => (n === 1 ? '1 changed file' : `${n} changed files`);
+const updates = (n: number) => (n === 1 ? '1 newer update' : `${n} newer updates`);
+
 /** Where the app stands against GitHub, in a few words, and whether that wants attention. */
 export function gitWords(a: AppInfo): { text: string; warn: boolean } {
-  if (!a.git.linked) return { text: 'Not linked to GitHub', warn: false };
-  const n = a.git.changes + a.git.ahead;
+  const g = a.git;
+  if (!g.linked) return { text: 'Not linked to GitHub', warn: !!a.repo };
+  if (g.behind) return { text: 'GitHub has ' + updates(g.behind), warn: true };
+  const n = g.changes + g.ahead;
   if (n) return { text: n === 1 ? '1 change not on GitHub' : `${n} changes not on GitHub`, warn: true };
+  if (g.look_error) return { text: "Couldn't check GitHub", warn: false };
   return { text: 'Same as GitHub', warn: false };
+}
+
+/**
+ * The note on a card and an app's page when the folder isn't the same as GitHub: what's going on, in a sentence,
+ * and whether Get latest can sort it out (`fix` is the button's words, '' for none). Null when all is well.
+ * Files that builds change by themselves (Cargo.lock and the like) don't count.
+ */
+export function gitNote(a: AppInfo): { text: string; fix: string } | null {
+  const g = a.git;
+  if (!g.linked) return a.repo ? { text: "This folder isn't linked to GitHub yet. Linking keeps your files aside first.", fix: 'Link and get latest' } : null;
+  if (g.ahead) return { text: `This folder has ${g.ahead === 1 ? '1 commit' : g.ahead + ' commits'} that GitHub doesn't. Put ${g.ahead === 1 ? 'it' : 'them'} on GitHub before building a release.`, fix: '' };
+  if (g.behind && g.changes) return { text: `GitHub has ${updates(g.behind)}, and this folder has ${files(g.changes)}. Get latest keeps yours aside.`, fix: 'Get latest' };
+  if (g.behind) return { text: `GitHub has ${updates(g.behind)}.`, fix: 'Get latest' };
+  if (g.changes) return { text: `This folder has ${files(g.changes)} that aren't on GitHub. Using GitHub's keeps yours aside.`, fix: "Use GitHub's" };
+  return null;
 }
 
 /** How far along a run is (0–100) and the words for what's left, from how long it usually takes. */

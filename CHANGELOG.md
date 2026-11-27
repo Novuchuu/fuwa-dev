@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.0 (27 November 2026)
+
+Fixes from the first real releases on Windows (Fuwa Note 0.3.0, Fuwa Focus 0.6.0).
+
+- **Get latest**: Fuwa Dev looks at GitHub every few minutes. When GitHub has newer code, or the folder has files that
+  differ from GitHub, a note on the card offers Get latest. It puts aside files you changed (in git's stash), so
+  nothing is lost. A folder that isn't linked to GitHub yet can be linked from the same note.
+- Build release no longer stays on "Building" after the Android step. The run ends when the build script does, even
+  though Gradle's helper keeps running in the background.
+- Publish checks first that the GitHub CLI is installed and signed in, and has buttons to install it or sign in.
+  It also won't publish from a folder that isn't the same as GitHub.
+- Files that builds change by themselves (Cargo.lock, package-lock.json, gradlew) no longer count as
+  "changes not on GitHub". An app's page lists the changed files.
+- git and gh are found in their usual install folders even when they were installed after Fuwa Dev started.
+
 ## 0.1.0 (26 November 2026)
 
 The first Fuwa Dev.
