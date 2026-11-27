@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 (27 November 2026)
+
+- Apps that build with fuwa-core (Fuwa Plan) bring the fuwa-core folder next to them up to GitHub first, on Get
+  latest and before every build (a missing folder is downloaded). The card's note also says when fuwa-core is behind,
+  and Publish waits until it's the same as GitHub.
+- Link and get latest no longer seems to ask to link again: the card shows the end of a run once it has the new state.
+- Get latest works on PCs where git has no name or email set up (keeping your files aside needs one).
+
 ## 0.2.0 (27 November 2026)
 
 Fixes from the first real releases on Windows (Fuwa Note 0.3.0, Fuwa Focus 0.6.0).

@@ -294,10 +294,53 @@ pub fn run_action(app: &AppHandle, p: &Project, which: &str) -> Result<(), Strin
         return start_job(app, p, "pull", steps, Box::new(move |say: &dyn Fn(&str)| crate::git::get_latest(&p2, say)));
     }
     let a = p.manifest.action(which).ok_or("No such action.")?.clone();
+    let shared = crate::git::shared_dirs(p);
+    if !shared.is_empty() {
+        return build_with_shared(app, p, which, &a, &shared);
+    }
     if which == "pc" {
         return update_pc(app, p);
     }
     start(app, p, which, shell(p, &a), a.steps.clone(), None)
+}
+
+/// An app that builds with a folder next to it (Fuwa Plan with fuwa-core): bring that folder up to GitHub first,
+/// so the build never uses an old fuwa-core, then build as usual. If the folder can't be updated (no internet),
+/// it says so and builds with what's there.
+fn build_with_shared(app: &AppHandle, p: &Project, which: &str, a: &projects::Action, shared: &[PathBuf]) -> Result<(), String> {
+    let names: Vec<String> = shared.iter().filter_map(|d| d.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
+    let mut steps = vec![("bringing it up to date first".to_string(), short_step(&names.join(", ")))];
+    steps.extend(a.steps.iter().cloned());
+    if which == "pc" {
+        steps.push(("Installing".into(), "Installing".into()));
+    }
+    let id = p.dir.to_string_lossy().into_owned();
+    let (p2, a2, which2) = (p.clone(), a.clone(), which.to_string());
+    start_job(app, p, which, steps, Box::new(move |say: &dyn Fn(&str)| {
+        if let Err(e) = crate::git::catch_up_shared(&p2, say) {
+            say(&format!("Couldn't update it ({e}) Building with the copy that's here."));
+        }
+        let mut cmd = shell(&p2, &a2);
+        with_tools(&mut cmd);
+        projects::hide_window(&mut cmd);
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = cmd.spawn().map_err(|e| format!("Couldn't start: {e}"))?;
+        if let Some(r) = running().lock().unwrap().get_mut(&id) {
+            r.0 = child.id(); // Stop works from here on.
+        }
+        let ok = read_until_exit(child, say).map(|s| s.success()).unwrap_or(false);
+        if !ok {
+            return Err("It stopped with an error. The end of the log says why.".into());
+        }
+        if which2 == "pc" {
+            install(&p2, say)?;
+        }
+        Ok(())
+    }))
+}
+
+fn short_step(s: &str) -> String {
+    s.chars().take(30).collect()
 }
 
 /// Update this PC: build the Windows installer, close the app if it's open, install over it quietly and open it again.
@@ -370,6 +413,11 @@ pub fn publish_plan(p: &Project) -> PublishPlan {
     let changelog = std::fs::read_to_string(p.dir.join(&p.manifest.changelog)).unwrap_or_default();
     let section = projects::changelog_section(&changelog, &version);
     let names: Vec<String> = files.iter().map(|f| f.name.clone()).collect();
+    let shared_problem = crate::git::shared(p)
+        .into_iter()
+        .find(|s| !s.git.linked || s.git.behind > 0 || s.git.changes > 0 || s.git.ahead > 0)
+        .map(|s| format!("{0} isn't the same as GitHub, so this build may have used an old {0}. Get latest, then Build release again.", s.name))
+        .unwrap_or_default();
     let problem = if p.manifest.repo.is_empty() {
         "fuwa-app.json doesn't say which GitHub repo (\"repo\")."
     } else if version.is_empty() {
@@ -384,6 +432,8 @@ pub fn publish_plan(p: &Project) -> PublishPlan {
         "GitHub has newer code than this folder. Get latest, then Build release again, so the release matches GitHub."
     } else if git.ahead > 0 || git.changes > 0 {
         "This folder has changes that aren't on GitHub, so the release wouldn't match GitHub's code. Put them on GitHub first."
+    } else if !shared_problem.is_empty() {
+        shared_problem.as_str()
     } else if gh == "missing" {
         "Publishing uses the GitHub CLI, which isn't installed yet."
     } else if gh == "signin" {

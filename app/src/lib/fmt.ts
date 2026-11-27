@@ -51,6 +51,13 @@ export function gitNote(a: AppInfo): { text: string; fix: string } | null {
   if (g.behind && g.changes) return { text: `GitHub has ${updates(g.behind)}, and this folder has ${files(g.changes)}. Get latest keeps yours aside.`, fix: 'Get latest' };
   if (g.behind) return { text: `GitHub has ${updates(g.behind)}.`, fix: 'Get latest' };
   if (g.changes) return { text: `This folder has ${files(g.changes)} that aren't on GitHub. Using GitHub's keeps yours aside.`, fix: "Use GitHub's" };
+  /* The folders it builds with (fuwa-core). Builds update them first anyway; this just says so up front. */
+  for (const s of a.shared ?? []) {
+    if (!s.git.linked) return { text: `${a.name} builds with ${s.name}, which isn't linked to GitHub yet.`, fix: 'Get latest' };
+    if (s.git.ahead) return { text: `${s.name} has commits that GitHub doesn't. Put them on GitHub before building a release.`, fix: '' };
+    if (s.git.behind) return { text: `${s.name} has ${updates(s.git.behind)} on GitHub.`, fix: 'Get latest' };
+    if (s.git.changes) return { text: `${s.name} has ${files(s.git.changes)} that aren't on GitHub.`, fix: "Use GitHub's" };
+  }
   return null;
 }
 

@@ -59,6 +59,12 @@ next build makes them again). Any other changed files are kept in git's **stash*
 git: `git stash list` shows them, and `git stash pop` brings the newest back. Then it moves the folder up to GitHub.
 It never deletes files GitHub doesn't have (like `release\` or `signing\`).
 
+**Shared folders (fuwa-core).** An app whose `app/src-tauri/Cargo.toml` or `app/svelte.config.js` points at a folder
+next to it (Fuwa Plan uses `../fuwa-core`) builds with that folder. Fuwa Dev finds it from those paths, so nothing goes
+in fuwa-app.json. Get latest and every build bring that folder up to GitHub first (a missing one is downloaded from
+the app's GitHub owner, e.g. `Novuchuu/fuwa-core`), the card's note shows when it's behind, and Publish waits until
+it's the same as GitHub.
+
 ## Publish
 
 Uses the GitHub CLI, like the apps' `make-release.bat`: a release `v<version>` on `main` with the release files and

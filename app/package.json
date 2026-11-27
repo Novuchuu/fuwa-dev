@@ -1,6 +1,6 @@
 {
   "name": "fuwa-dev",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "One place to build, update and release the Fuwa apps.",
   "type": "module",
   "private": true,

@@ -4,7 +4,7 @@ import { live, line, end, dismiss } from '$lib/live.svelte';
 import type { AppInfo } from '$lib/api';
 
 const g = (x: Partial<AppInfo['git']>): AppInfo['git'] => ({ linked: true, changes: 0, files: [], ahead: 0, behind: 0, branch: 'main', looked: 0, look_error: '', ...x });
-const app = (git: AppInfo['git']): AppInfo => ({ id: 'x', name: 'Fuwa Note', slug: 'fuwa-note', color: '#6b5a9c', tint: '#e6e1f2', icon: null, version: '0.2.0', repo: 'Novuchuu/fuwa-note', git, files: [], built: 0, running: '', usual: {}, steps: {}, recent: [] });
+const app = (git: AppInfo['git']): AppInfo => ({ id: 'x', name: 'Fuwa Note', slug: 'fuwa-note', color: '#6b5a9c', tint: '#e6e1f2', icon: null, version: '0.2.0', repo: 'Novuchuu/fuwa-note', git, shared: [], files: [], built: 0, running: '', usual: {}, steps: {}, recent: [] });
 
 describe('words and numbers', () => {
   it('says how long things took', () => {
@@ -37,6 +37,11 @@ describe('words and numbers', () => {
     expect(gitNote(app(g({ ahead: 2, behind: 1 })))?.fix).toBe('');
     expect(gitNote(app(g({ linked: false })))?.fix).toBe('Link and get latest');
     expect(gitNote({ ...app(g({ linked: false })), repo: '' })).toBeNull();
+    // Fuwa Plan builds with fuwa-core: its state shows on Plan's card.
+    const plan = { ...app(g({})), name: 'Fuwa Plan', shared: [{ name: 'fuwa-core', git: g({ behind: 2 }) }] };
+    expect(gitNote(plan)).toEqual({ text: 'fuwa-core has 2 newer updates on GitHub.', fix: 'Get latest' });
+    expect(gitNote({ ...plan, shared: [{ name: 'fuwa-core', git: g({}) }] })).toBeNull();
+    expect(gitNote({ ...plan, git: g({ behind: 1 }) })?.text).toBe('GitHub has 1 newer update.');
   });
   it('estimates what is left from earlier runs, or from the steps', () => {
     expect(progress(60, 360, 0, 4)).toEqual({ pct: (60 / 360) * 100, left: 'about 5 min left' });
