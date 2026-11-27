@@ -1,0 +1,5 @@
+# Builds and the installer: never in git.
+Fuwa Dev Setup.exe
+app/node_modules/
+tools/last-update-log.txt
+*.lnk

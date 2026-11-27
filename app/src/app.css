@@ -1,0 +1,35 @@
+@import "@fontsource/shippori-mincho/latin-500.css";
+@import "@fontsource/zen-maru-gothic/latin-400.css";
+@import "@fontsource/zen-maru-gothic/latin-700.css";
+/* The Fuwa look: pale paper, sage, soft corners. Fonts are bundled so it looks the same offline. */
+
+:root {
+  color-scheme: light;
+  --bg: #f1f2f5;
+  --card: #fbfbfd;
+  --ink: #2c2b36;
+  --ink-soft: #5f5d6e;
+  --rule: #d9d9e2;
+  --accent: #4c7d67;
+  --accent-soft: #dcebe3;
+  --warn: #8a4b14;
+  --warn-soft: #fbe9d8;
+  --bad: #a4473f;
+  --display: "Shippori Mincho", "Yu Mincho", Georgia, serif;
+  --body: "Zen Maru Gothic", "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 14px; line-height: 1.5; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:disabled { cursor: default; opacity: 0.55; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1, h2, h3 { font-family: var(--display); font-weight: 500; margin: 0; }
+.btn { padding: 8px 16px; border: 1px solid var(--rule); border-radius: 999px; background: var(--card); font-size: 13px; font-weight: 700; }
+.btn:hover:not(:disabled) { background: var(--accent-soft); }
+.btn.go { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.go:hover:not(:disabled) { filter: brightness(1.06); }
+.sub { color: var(--ink-soft); }
+.chip { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--accent-soft); color: #2f5a47; }
+.chip.warn { background: var(--warn-soft); color: var(--warn); }
+.chip.run { background: #e6e1f2; color: #4d3f7a; }

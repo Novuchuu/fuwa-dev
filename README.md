@@ -1,0 +1,53 @@
+# Fuwa Dev
+
+One place to build, update and release every Fuwa app on this PC (Fuwa Focus, Fuwa Note, and any later ones).
+
+It opens on a card per app: its version, whether it matches GitHub, and **Build**, **Update PC** and **Publish**.
+A card's **More** opens that app's page: the same buttons plus **Build APK**, the version, the changelog, the release
+folder and the last log, and while something runs, its steps, how long is left and the output as it comes. Builds
+keep going while you look at another app.
+
+## Install
+
+Double-click **`Install Fuwa Dev.bat`** (or the **Update Fuwa Dev on this PC** shortcut): the same small window as
+the Fuwa apps' updater (`tools/updater.ps1`) builds Fuwa Dev, installs it and opens it. Run it again after changing
+Fuwa Dev's code; it installs over the old copy. Needs Node.js and Rust, the same as the Fuwa apps. The build log is
+`tools/last-update-log.txt`; `tools/install-plain.bat` does the same in a console window, for troubleshooting.
+
+## How it finds the apps
+
+Any folder in Documents (or added with **Add an app**) that has a `fuwa-app.json`:
+
+```json
+{ "name": "Fuwa Focus", "slug": "fuwa-focus", "repo": "Novuchuu/fuwa-focus", "color": "#4c7d67", "tint": "#dcebe3" }
+```
+
+Everything else follows the usual Fuwa layout, so that's all a new app needs. Each part can be changed in the file:
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `icon` | `app/src-tauri/icons/128x128.png` | The card's picture |
+| `version` | `app/package.json` | Where the version is read |
+| `versionFiles` | package.json, package-lock.json, tauri.conf.json, Cargo.toml, Cargo.lock | Where **Version** writes it |
+| `changelog` | `CHANGELOG.md` | The release notes come from this version's section (`## [1.2.0]` or `## 1.2.0 (date)`) |
+| `releaseDir` / `releaseFiles` | `release/{version}` / `{slug}-{version}-setup.exe`, `{slug}-{version}.apk`, `SHA256SUMS.txt` | What **Publish** uploads |
+| `build` | `build-all.bat nopause` | **Build release** |
+| `apk` | `build-apk.bat` | **Build APK** |
+| `pc` | `npm run tauri build -- --bundles nsis` in `app` | **Update this PC** (then installs the newest `*-setup.exe` from `installers` quietly and opens the app) |
+| `installDir` | the name | Where the app is installed under %LOCALAPPDATA% |
+
+Each action is `{ "run": "...", "cwd": "...", "steps": [["text it prints", "Step name"], ...] }`. The commands are
+run as written, like the scripts in a package.json, so only put a fuwa-app.json in your own app folders.
+
+**Add an app** on a folder with no `fuwa-app.json` writes one from its `app/package.json` and `tauri.conf.json`.
+
+## Publish
+
+Uses the GitHub CLI (`winget install GitHub.cli`, then `gh auth login` once), like the apps' `make-release.bat`:
+a release `v<version>` on `main` with the release files and the changelog section as notes. It shows everything
+first and needs a press of **Publish**.
+
+## Where Fuwa Dev keeps things
+
+In its own data folder (`%APPDATA%\app.fuwadev`): `history.json` (what ran, how long: the "about 4 min left"),
+`logs\` (the full output of each app's last run of each action) and `folders.json` (folders added with Add an app).

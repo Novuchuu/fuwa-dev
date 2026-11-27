@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window may use Tauri core defaults, the folder picker and the app's own commands. Add a permission here only when a feature needs it.",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:allow-open"]
+}

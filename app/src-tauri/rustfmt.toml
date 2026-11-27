@@ -1,0 +1,2 @@
+# Run `cargo fmt` in this folder to format the Rust files the same way.
+max_width = 140

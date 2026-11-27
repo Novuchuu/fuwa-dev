@@ -1,0 +1,377 @@
+//! Running an app's commands (Build release, Build APK, Update this PC, Publish) and showing them as they go.
+//!
+//! Each run is a child process in the app's folder. Its output goes line by line to the page ("fuwadev-line",
+//! with how far along it is from the manifest's steps) and to a log file; when it ends the page hears
+//! "fuwadev-end", and the run joins the history (which also gives the "about 4 min left" from earlier runs).
+//! One run at a time per app. Stop ends the run and everything it started.
+
+use crate::projects::{self, Project};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager};
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Run {
+    /// The app's folder.
+    pub app: String,
+    pub action: String,
+    pub version: String,
+    /// When it started (ms since 1970) and how long it took (seconds).
+    pub start: u64,
+    pub secs: u64,
+    pub ok: bool,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn data_dir(app: &AppHandle) -> PathBuf {
+    app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("fuwa-dev"))
+}
+
+/* ---------- history ---------- */
+
+const KEEP: usize = 300;
+
+pub fn history(app: &AppHandle) -> Vec<Run> {
+    std::fs::read(data_dir(app).join("history.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn remember(app: &AppHandle, run: Run) {
+    let mut all = history(app);
+    all.push(run);
+    if all.len() > KEEP {
+        all.drain(..all.len() - KEEP);
+    }
+    let dir = data_dir(app);
+    let _ = std::fs::create_dir_all(&dir);
+    let tmp = dir.join("history.json.tmp");
+    if std::fs::write(&tmp, serde_json::to_vec(&all).unwrap_or_default()).is_ok() {
+        let _ = std::fs::rename(&tmp, dir.join("history.json"));
+    }
+}
+
+/// How long this action usually takes for this app (seconds; the average of the last few that worked), 0 if never.
+pub fn usual_secs(all: &[Run], app: &str, action: &str) -> u64 {
+    let done: Vec<u64> = all.iter().rev().filter(|r| r.app == app && r.action == action && r.ok).take(5).map(|r| r.secs).collect();
+    if done.is_empty() { 0 } else { done.iter().sum::<u64>() / done.len() as u64 }
+}
+
+/* ---------- logs ---------- */
+
+pub fn log_path(app: &AppHandle, p: &Project, action: &str) -> PathBuf {
+    data_dir(app).join("logs").join(format!("{}-{action}.log", p.manifest.slug))
+}
+
+/// Output as plain text: colour codes and carriage returns taken out.
+fn plain(line: &[u8]) -> String {
+    let s = String::from_utf8_lossy(line);
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for c in chars.by_ref() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if c != '\r' && c != '\n' {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/* ---------- running ---------- */
+
+fn running() -> &'static Mutex<HashMap<String, (u32, String)>> {
+    static R: OnceLock<Mutex<HashMap<String, (u32, String)>>> = OnceLock::new();
+    R.get_or_init(Default::default)
+}
+
+/// What's running for an app right now, if anything.
+pub fn busy(id: &str) -> Option<String> {
+    running().lock().unwrap().get(id).map(|(_, a)| a.clone())
+}
+
+/// The shell command line for a manifest action, run from the app's folder (or its `cwd`).
+fn shell(p: &Project, action: &projects::Action) -> Command {
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("cmd.exe");
+        c.arg("/d").arg("/c").raw_arg(&action.run);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let mut c = Command::new("sh");
+        c.arg("-c").arg(&action.run);
+        c
+    };
+    cmd.current_dir(if action.cwd.is_empty() { p.dir.clone() } else { p.dir.join(&action.cwd) });
+    cmd
+}
+
+/// Rust installs into the user profile, which a freshly started program may not have on its PATH yet.
+fn with_tools(cmd: &mut Command) {
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let cargo = PathBuf::from(home).join(".cargo").join("bin");
+        if cargo.is_dir() {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let mut parts = vec![cargo];
+            parts.extend(std::env::split_paths(&path));
+            if let Ok(joined) = std::env::join_paths(parts) {
+                cmd.env("PATH", joined);
+            }
+        }
+    }
+}
+
+type After = Box<dyn FnOnce(&dyn Fn(&str)) -> Result<(), String> + Send>;
+
+/// Start a run in the background. `after` runs once the command has finished well (installing, for Update this PC).
+fn start(app: &AppHandle, p: &Project, action: &str, mut cmd: Command, steps: Vec<(String, String)>, after: Option<After>) -> Result<(), String> {
+    let id = p.dir.to_string_lossy().into_owned();
+    {
+        let mut r = running().lock().unwrap();
+        if r.contains_key(&id) {
+            return Err("Something is already running for this app.".into());
+        }
+        with_tools(&mut cmd);
+        projects::hide_window(&mut cmd);
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = cmd.spawn().map_err(|e| match action {
+            "publish" => "The GitHub CLI isn't installed. Install it with: winget install GitHub.cli".to_string(),
+            _ => format!("Couldn't start: {e}"),
+        })?;
+        r.insert(id.clone(), (child.id(), action.to_string()));
+        let app = app.clone();
+        let p = p.clone();
+        let action = action.to_string();
+        std::thread::spawn(move || follow(app, p, action, id, child, steps, after));
+    }
+    Ok(())
+}
+
+fn follow(app: AppHandle, p: Project, action: String, id: String, mut child: std::process::Child, steps: Vec<(String, String)>, after: Option<After>) {
+    let started = Instant::now();
+    let start_ms = now_ms();
+    let version = projects::read_version(&p);
+    let log = log_path(&app, &p, &action);
+    if let Some(dir) = log.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let file = std::cell::RefCell::new(std::fs::File::create(&log).ok());
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    let pipes: Vec<Box<dyn Read + Send>> = [child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)]
+        .into_iter()
+        .flatten()
+        .collect();
+    for pipe in pipes {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut r = BufReader::new(pipe);
+            let mut buf = Vec::new();
+            while r.read_until(b'\n', &mut buf).map(|n| n > 0).unwrap_or(false) {
+                let _ = tx.send(std::mem::take(&mut buf));
+            }
+        });
+    }
+    drop(tx);
+    let say = |line: &str, step: usize| {
+        if let Some(f) = file.borrow_mut().as_mut() {
+            let _ = writeln!(f, "{line}");
+        }
+        let _ = app.emit("fuwadev-line", json!({"id": id, "line": line, "step": step}));
+    };
+    let mut step = 0usize;
+    for raw in rx {
+        let line = plain(&raw);
+        step = projects::step_after(&steps, &line, step);
+        say(&line, step);
+    }
+    let status = child.wait();
+    let mut ok = status.as_ref().map(|s| s.success()).unwrap_or(false);
+    let mut msg = if ok { String::new() } else { "It stopped with an error. The end of the log says why.".to_string() };
+    if ok {
+        if let Some(after) = after {
+            let last = steps.len();
+            let note = |l: &str| say(l, last);
+            if let Err(e) = after(&note) {
+                ok = false;
+                msg = e;
+            }
+        }
+    }
+    running().lock().unwrap().remove(&id);
+    let secs = started.elapsed().as_secs();
+    remember(&app, Run { app: id.clone(), action: action.clone(), version, start: start_ms, secs, ok });
+    let _ = app.emit("fuwadev-end", json!({"id": id, "action": action, "ok": ok, "secs": secs, "msg": msg}));
+}
+
+/// Stop a run and everything it started.
+pub fn stop(id: &str) -> bool {
+    let Some((pid, _)) = running().lock().unwrap().get(id).cloned() else { return false };
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = Command::new("taskkill");
+        c.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let mut c = Command::new("kill");
+        c.arg(pid.to_string());
+        c
+    };
+    projects::hide_window(&mut cmd);
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+/* ---------- the buttons ---------- */
+
+/// Build release, Build APK: the manifest's command as it is.
+pub fn run_action(app: &AppHandle, p: &Project, which: &str) -> Result<(), String> {
+    let a = p.manifest.action(which).ok_or("No such action.")?.clone();
+    if which == "pc" {
+        return update_pc(app, p);
+    }
+    start(app, p, which, shell(p, &a), a.steps.clone(), None)
+}
+
+/// Update this PC: build the Windows installer, close the app if it's open, install over it quietly and open it again.
+fn update_pc(app: &AppHandle, p: &Project) -> Result<(), String> {
+    let a = p.manifest.pc.clone();
+    let mut steps = a.steps.clone();
+    steps.push(("Installing".into(), "Installing".into()));
+    let p2 = p.clone();
+    start(app, p, "pc", shell(p, &a), steps, Some(Box::new(move |say: &dyn Fn(&str)| install(&p2, say))))
+}
+
+fn newest_setup(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with("-setup.exe")))
+        .max_by_key(|p| projects::modified(p))
+}
+
+fn install(p: &Project, say: &dyn Fn(&str)) -> Result<(), String> {
+    let setup = newest_setup(&p.dir.join(&p.manifest.installers)).ok_or("The build finished, but no installer was made.")?;
+    say("Installing");
+    let exe = format!("{}.exe", p.manifest.slug);
+    let mut kill = Command::new("taskkill");
+    kill.args(["/IM", &exe, "/F"]);
+    projects::hide_window(&mut kill);
+    let _ = kill.status();
+    let mut run = Command::new(&setup);
+    run.arg("/S");
+    projects::hide_window(&mut run);
+    let ok = run.status().map(|s| s.success()).unwrap_or(false);
+    if !ok {
+        return Err("The installer didn't finish.".into());
+    }
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).ok_or("Installed, but couldn't find where.")?;
+    let dir = local.join(&p.manifest.install_dir);
+    let found = [exe.clone(), format!("{}.exe", p.manifest.name)].into_iter().map(|n| dir.join(n)).find(|f| f.is_file());
+    match found {
+        Some(f) => {
+            say(&format!("Installed. Opening {}.", p.manifest.name));
+            let _ = Command::new(f).spawn();
+        }
+        None => say("Installed."),
+    }
+    Ok(())
+}
+
+/* ---------- publishing ---------- */
+
+#[derive(Serialize)]
+pub struct PublishPlan {
+    pub version: String,
+    pub repo: String,
+    pub files: Vec<projects::ReleaseFile>,
+    pub notes: String,
+    /// Why it can't be published yet ('' when it can).
+    pub problem: String,
+}
+
+pub fn publish_plan(p: &Project) -> PublishPlan {
+    let version = projects::read_version(p);
+    let files = projects::release_files(p, &version);
+    let changelog = std::fs::read_to_string(p.dir.join(&p.manifest.changelog)).unwrap_or_default();
+    let section = projects::changelog_section(&changelog, &version);
+    let names: Vec<String> = files.iter().map(|f| f.name.clone()).collect();
+    let problem = if p.manifest.repo.is_empty() {
+        "fuwa-app.json doesn't say which GitHub repo (\"repo\")."
+    } else if version.is_empty() {
+        "Couldn't read the version."
+    } else if section.is_none() {
+        "The changelog has no section for this version yet."
+    } else if files.iter().any(|f| !f.ready) {
+        "Some files aren't built yet: Build release first."
+    } else {
+        ""
+    };
+    PublishPlan {
+        notes: section.map(|s| projects::release_notes(&s, &names)).unwrap_or_default(),
+        version,
+        repo: p.manifest.repo.clone(),
+        files,
+        problem: problem.to_string(),
+    }
+}
+
+/// Publish: a GitHub release `v<version>` on main with the built files and the changelog's notes (GitHub CLI).
+pub fn publish(app: &AppHandle, p: &Project) -> Result<(), String> {
+    let plan = publish_plan(p);
+    if !plan.problem.is_empty() {
+        return Err(plan.problem);
+    }
+    let notes = data_dir(app).join(format!("notes-{}.md", p.manifest.slug));
+    std::fs::create_dir_all(data_dir(app)).map_err(|e| e.to_string())?;
+    std::fs::write(&notes, &plan.notes).map_err(|e| e.to_string())?;
+    let dir = projects::release_dir(p, &plan.version);
+    let mut cmd = Command::new("gh");
+    cmd.args(["release", "create", &format!("v{}", plan.version), "--repo", &plan.repo, "--target", "main", "--title", &format!("{} {}", p.manifest.name, plan.version), "--notes-file"])
+        .arg(&notes);
+    for f in &plan.files {
+        cmd.arg(dir.join(&f.name));
+    }
+    cmd.current_dir(&p.dir);
+    start(app, p, "publish", cmd, vec![("github.com".into(), "Published".into())], None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_lines_come_out_plain() {
+        assert_eq!(plain(b"\x1b[1m\x1b[32m   Compiling\x1b[0m serde v1\r\n"), "   Compiling serde v1");
+        assert_eq!(plain("caf\u{e9}\n".as_bytes()), "caf\u{e9}");
+    }
+
+    #[test]
+    fn the_usual_time_is_from_recent_good_runs() {
+        let r = |app: &str, action: &str, secs: u64, ok: bool| Run { app: app.into(), action: action.into(), version: "1.0.0".into(), start: 0, secs, ok };
+        let all = vec![r("a", "build", 100, true), r("a", "build", 999, false), r("a", "build", 300, true), r("b", "build", 5, true), r("a", "apk", 60, true)];
+        assert_eq!(usual_secs(&all, "a", "build"), 200);
+        assert_eq!(usual_secs(&all, "a", "pc"), 0);
+    }
+}
