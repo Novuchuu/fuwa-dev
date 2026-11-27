@@ -1,4 +1,4 @@
-# Fuwa Dev: where things stand (26 November 2026)
+# Fuwa Dev: where things stand (27 November 2026)
 
 Written so that anyone picking this up, you or an assistant, can carry on without the earlier chats. The design is
 the "Fuwa Dev – one app for building all the Fuwa apps" canvas: B (cards) as the home, A (side list) as an app's page.
@@ -6,9 +6,9 @@ the "Fuwa Dev – one app for building all the Fuwa apps" canvas: B (cards) as t
 | Piece | State |
 | --- | --- |
 | Page (SvelteKit 5 + TypeScript) | Built. Type check, 5 page tests and the production build pass. Looked at in Chrome with sample data (home and an app's page). |
-| Native (Rust, Tauri 2) | Compiles (Linux check); 9 Rust tests pass. The Windows-only parts (cmd.exe, taskkill, installing) haven't been compiled or run on Windows yet. |
+| Native (Rust, Tauri 2) | 13 Rust tests pass (Linux), including Get latest on real git folders and a build whose helper keeps the output open. `cargo check --target x86_64-pc-windows-msvc` passes. |
 | Version control | Private GitHub repo `Novuchuu/fuwa-dev` (27 Nov 2026). The PC folder is not a git checkout; changes are pushed from a copy, like the other Fuwa apps. |
-| Windows app | Not built yet: `Install Fuwa Dev.bat` opens `tools/updater.ps1` (the Fuwa apps' updater window). |
+| Windows app | 0.1.0 was first built and used on the PC on 27 Nov 2026 to release Fuwa Note 0.3.0 and Fuwa Focus 0.6.0. 0.2.0 fixes what came up then; install it with `Install Fuwa Dev.bat`. |
 
 ## How it works
 
@@ -19,11 +19,16 @@ the "Fuwa Dev – one app for building all the Fuwa apps" canvas: B (cards) as t
   output line to the page (`fuwadev-line`, with the step from the manifest's markers) and to `logs\`, then
   `fuwadev-end`. Update this PC installs the newest `*-setup.exe` with `/S` after closing the app, then opens it.
   Publish runs `gh release create`. Stop: `taskkill /T /F`. History gives "about N min left".
+- `src-tauri/src/git.rs`: how a folder compares with GitHub (changed files, ahead, behind), looking at GitHub in the
+  background every 5 minutes, **Get latest** (link if needed, put back build-made files, stash the rest, fast-forward
+  to origin/main), and the GitHub CLI check for Publish. git runs with `GIT_OPTIONAL_LOCKS=0` and no prompts.
+- The run ends when the command exits, not when its output closes (Gradle's daemon inherits the pipe and never
+  closes it); output still on its way is read for 1.5 s more.
 - `src/lib/live.svelte.ts`: the apps and the runs on screen. `Card.svelte` (home), `AppPage.svelte`,
   `PublishSheet.svelte`.
 
 ## Try next
 
-1. `Install Fuwa Dev.bat` on the PC, then open it: both apps should show up from Documents.
-2. Fuwa Note → Update this PC (its first Windows build), then Build release, then Publish 0.2.0.
-3. Ideas for later: a "New app" template; NixOS build for the desktop.
+1. Install 0.2.0 on the PC. Fuwa Focus should offer **Use GitHub's** (its folder had 0.5.0 files under 0.6.0's git).
+2. Ideas for later: a "New app" template; NixOS build for the desktop; Fuwa Dev's own PC folder as a git checkout so
+   it can show up in itself.

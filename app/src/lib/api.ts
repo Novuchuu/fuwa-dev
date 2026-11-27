@@ -19,6 +19,17 @@ export interface Run {
   secs: number;
   ok: boolean;
 }
+export interface GitState {
+  linked: boolean;
+  /** Files changed by hand (build-made ones not counted). */
+  changes: number;
+  files: { path: string; build: boolean }[];
+  ahead: number;
+  behind: number;
+  branch: string;
+  looked: number;
+  look_error: string;
+}
 export interface AppInfo {
   id: string;
   name: string;
@@ -28,7 +39,7 @@ export interface AppInfo {
   icon: string | null;
   version: string;
   repo: string;
-  git: { linked: boolean; changes: number; ahead: number };
+  git: GitState;
   files: ReleaseFile[];
   built: number;
   running: string;
@@ -42,8 +53,10 @@ export interface PublishPlan {
   files: ReleaseFile[];
   notes: string;
   problem: string;
+  /** The GitHub CLI: '' ready, 'missing' or 'signin'. */
+  gh: '' | 'missing' | 'signin';
 }
-export type Action = 'build' | 'apk' | 'pc' | 'publish';
+export type Action = 'build' | 'apk' | 'pc' | 'publish' | 'pull';
 
 const say = (e: unknown, fallback: string) => new Error(typeof e === 'string' ? e : fallback);
 
@@ -101,6 +114,15 @@ export async function addApp(): Promise<string> {
     return await invoke<string>('add_app');
   } catch (e) {
     throw say(e, "Couldn't add it.");
+  }
+}
+
+/** Open a window that installs the GitHub CLI or signs it in. */
+export async function ghSetup(what: 'install' | 'signin'): Promise<void> {
+  try {
+    await invoke('gh_setup', { what });
+  } catch (e) {
+    throw say(e, "Couldn't open it.");
   }
 }
 

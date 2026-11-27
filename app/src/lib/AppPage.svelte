@@ -1,5 +1,6 @@
 <script lang="ts">
   import AppIcon from './AppIcon.svelte';
+  import GitNote from './GitNote.svelte';
   import { live, start, dismiss, refresh } from './live.svelte';
   import { stopRun, setVersion, openThing, addApp, type Action, type AppInfo } from './api';
   import { gitWords, when, took, progress, LABEL, DONE, RUNNING } from './fmt';
@@ -92,6 +93,7 @@
       </div>
       <button type="button" class="btn" onclick={() => show('folder')}>Open folder</button>
     </header>
+    {#if !going}<GitNote {app} files />{/if}
 
     <div class="big">
       <button type="button" class="act go" style="background:{app.color}" disabled={going} onclick={() => start(app.id, 'build')}><b>Build release</b><span>Windows + Android</span></button>
@@ -143,7 +145,7 @@
           {#if run.ended}
             {#if run.ended.ok && run.action === 'build'}<button type="button" class="btn" onclick={() => show('release')}>Release folder</button>{/if}
             <button type="button" class="btn" onclick={() => dismiss(app.id)}>OK</button>
-          {:else}
+          {:else if run.action !== 'pull'}
             <button type="button" class="btn" onclick={() => stopRun(app.id)}>Stop</button>
           {/if}
         </div>

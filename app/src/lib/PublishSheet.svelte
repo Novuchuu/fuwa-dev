@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { publishPlan, type AppInfo, type PublishPlan } from './api';
+  import { publishPlan, ghSetup, type AppInfo, type PublishPlan } from './api';
   import { start } from './live.svelte';
 
   /*
@@ -10,8 +10,29 @@
   let { app, onclose }: { app: AppInfo; onclose: () => void } = $props();
   let plan = $state<PublishPlan | null>(null);
   let err = $state('');
+  let checking = $state(false);
+  function check() {
+    checking = true;
+    err = '';
+    publishPlan(app.id).then(
+      (p) => ((plan = p), (checking = false)),
+      (e) => ((err = (e as Error).message), (checking = false))
+    );
+  }
+  /* After installing or signing in, the person comes back here: look again then. */
+  async function setup(what: 'install' | 'signin') {
+    try {
+      await ghSetup(what);
+    } catch (e) {
+      err = (e as Error).message;
+    }
+  }
+  function latest() {
+    void start(app.id, 'pull');
+    onclose();
+  }
   onMount(() => {
-    publishPlan(app.id).then((p) => (plan = p), (e) => (err = (e as Error).message));
+    check();
     const key = (e: KeyboardEvent) => e.key === 'Escape' && onclose();
     addEventListener('keydown', key);
     return () => removeEventListener('keydown', key);
@@ -39,7 +60,18 @@
     {/if}
     <div class="row">
       <button type="button" class="btn" onclick={onclose}>Cancel</button>
-      <button type="button" class="btn go" disabled={!plan || !!plan.problem} onclick={go}>Publish</button>
+      {#if plan?.problem}
+        <button type="button" class="btn" disabled={checking} onclick={check}>{checking ? 'Checking…' : 'Check again'}</button>
+      {/if}
+      {#if plan?.problem && (app.git.behind || !app.git.linked || (app.git.changes && !app.git.ahead))}
+        <button type="button" class="btn go" onclick={latest}>Get latest</button>
+      {:else if plan?.problem && plan.gh === 'missing'}
+        <button type="button" class="btn go" onclick={() => setup('install')}>Install GitHub CLI</button>
+      {:else if plan?.problem && plan.gh === 'signin'}
+        <button type="button" class="btn go" onclick={() => setup('signin')}>Sign in to GitHub</button>
+      {:else}
+        <button type="button" class="btn go" disabled={!plan || !!plan.problem} onclick={go}>Publish</button>
+      {/if}
     </div>
   </div>
 </div>

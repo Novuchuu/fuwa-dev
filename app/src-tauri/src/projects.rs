@@ -458,37 +458,6 @@ pub fn guess_manifest(dir: &Path) -> Option<Manifest> {
     Some(Manifest { name: m.name, slug: m.slug, ..Default::default() })
 }
 
-/* ---------- git ---------- */
-
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
-pub struct GitState {
-    /// The folder is a git checkout.
-    pub linked: bool,
-    /// Files changed here and not committed.
-    pub changes: usize,
-    /// Commits here that GitHub doesn't have yet (as of the last fetch).
-    pub ahead: usize,
-}
-
-pub fn git_state(dir: &Path) -> GitState {
-    if !dir.join(".git").exists() {
-        return GitState::default();
-    }
-    let git = |args: &[&str]| -> Option<String> {
-        let mut cmd = std::process::Command::new("git");
-        cmd.arg("-C").arg(dir).args(args);
-        hide_window(&mut cmd);
-        let out = cmd.output().ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-    };
-    let changes = git(&["status", "--porcelain", "--untracked-files=no"]).map(|s| s.lines().filter(|l| !l.trim().is_empty()).count()).unwrap_or(0);
-    let ahead = git(&["rev-list", "--count", "@{upstream}..HEAD"])
-        .or_else(|| git(&["rev-list", "--count", "origin/main..HEAD"]))
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(0);
-    GitState { linked: true, changes, ahead }
-}
-
 /// No console window flashes up for a command started from the app (Windows).
 pub fn hide_window(cmd: &mut std::process::Command) {
     #[cfg(windows)]

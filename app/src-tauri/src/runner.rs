@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -146,36 +146,42 @@ type After = Box<dyn FnOnce(&dyn Fn(&str)) -> Result<(), String> + Send>;
 /// Start a run in the background. `after` runs once the command has finished well (installing, for Update this PC).
 fn start(app: &AppHandle, p: &Project, action: &str, mut cmd: Command, steps: Vec<(String, String)>, after: Option<After>) -> Result<(), String> {
     let id = p.dir.to_string_lossy().into_owned();
-    {
-        let mut r = running().lock().unwrap();
-        if r.contains_key(&id) {
-            return Err("Something is already running for this app.".into());
-        }
-        with_tools(&mut cmd);
-        projects::hide_window(&mut cmd);
-        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let child = cmd.spawn().map_err(|e| match action {
-            "publish" => "The GitHub CLI isn't installed. Install it with: winget install GitHub.cli".to_string(),
-            _ => format!("Couldn't start: {e}"),
-        })?;
-        r.insert(id.clone(), (child.id(), action.to_string()));
-        let app = app.clone();
-        let p = p.clone();
-        let action = action.to_string();
-        std::thread::spawn(move || follow(app, p, action, id, child, steps, after));
+    let mut r = running().lock().unwrap();
+    if r.contains_key(&id) {
+        return Err("Something is already running for this app.".into());
     }
+    with_tools(&mut cmd);
+    projects::hide_window(&mut cmd);
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let child = cmd.spawn().map_err(|e| match action {
+        "publish" => "The GitHub CLI isn't installed. Install it with: winget install GitHub.cli".to_string(),
+        _ => format!("Couldn't start: {e}"),
+    })?;
+    r.insert(id.clone(), (child.id(), action.to_string()));
+    let (app, p, action) = (app.clone(), p.clone(), action.to_string());
+    std::thread::spawn(move || follow(app, p, action, id, Some(child), steps, after));
     Ok(())
 }
 
-fn follow(app: AppHandle, p: Project, action: String, id: String, mut child: std::process::Child, steps: Vec<(String, String)>, after: Option<After>) {
-    let started = Instant::now();
-    let start_ms = now_ms();
-    let version = projects::read_version(&p);
-    let log = log_path(&app, &p, &action);
-    if let Some(dir) = log.parent() {
-        let _ = std::fs::create_dir_all(dir);
+/// Start a run that's Fuwa Dev's own steps rather than a command (Get latest). It can't be stopped halfway.
+fn start_job(app: &AppHandle, p: &Project, action: &str, steps: Vec<(String, String)>, job: After) -> Result<(), String> {
+    let id = p.dir.to_string_lossy().into_owned();
+    let mut r = running().lock().unwrap();
+    if r.contains_key(&id) {
+        return Err("Something is already running for this app.".into());
     }
-    let file = std::cell::RefCell::new(std::fs::File::create(&log).ok());
+    r.insert(id.clone(), (0, action.to_string()));
+    let (app, p, action) = (app.clone(), p.clone(), action.to_string());
+    std::thread::spawn(move || follow(app, p, action, id, None, steps, Some(job)));
+    Ok(())
+}
+
+/// Hand each line a command prints to `say`, until the command ends.
+///
+/// The run is over when the command ends, not when its output closes: a build can leave a helper running in the
+/// background (Gradle's daemon) that inherits the output and holds it open for hours. So lines are read on their own
+/// threads, and once the command has ended, what's still on its way is taken and the rest is left.
+fn read_until_exit(mut child: std::process::Child, say: &dyn Fn(&str)) -> std::io::Result<std::process::ExitStatus> {
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let pipes: Vec<Box<dyn Read + Send>> = [child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)]
         .into_iter()
@@ -192,26 +198,59 @@ fn follow(app: AppHandle, p: Project, action: String, id: String, mut child: std
         });
     }
     drop(tx);
-    let say = |line: &str, step: usize| {
+    let mut ended: Option<std::process::ExitStatus> = None;
+    let mut quiet_since: Option<Instant> = None;
+    loop {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(raw) => {
+                say(&plain(&raw));
+                quiet_since = None;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if ended.is_none() {
+            ended = child.try_wait()?;
+        }
+        if ended.is_some() && quiet_since.get_or_insert_with(Instant::now).elapsed() >= DRAIN {
+            break;
+        }
+    }
+    match ended {
+        Some(s) => Ok(s),
+        None => child.wait(),
+    }
+}
+
+/// After the command itself has ended, how long to keep reading output that's still coming.
+const DRAIN: Duration = Duration::from_millis(1500);
+
+fn follow(app: AppHandle, p: Project, action: String, id: String, child: Option<std::process::Child>, steps: Vec<(String, String)>, after: Option<After>) {
+    let started = Instant::now();
+    let start_ms = now_ms();
+    let version = projects::read_version(&p);
+    let log = log_path(&app, &p, &action);
+    if let Some(dir) = log.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let file = std::cell::RefCell::new(std::fs::File::create(&log).ok());
+    let step = std::cell::Cell::new(0usize);
+    let say = |line: &str| {
+        step.set(projects::step_after(&steps, line, step.get()));
         if let Some(f) = file.borrow_mut().as_mut() {
             let _ = writeln!(f, "{line}");
         }
-        let _ = app.emit("fuwadev-line", json!({"id": id, "line": line, "step": step}));
+        let _ = app.emit("fuwadev-line", json!({"id": id, "line": line, "step": step.get()}));
     };
-    let mut step = 0usize;
-    for raw in rx {
-        let line = plain(&raw);
-        step = projects::step_after(&steps, &line, step);
-        say(&line, step);
+    let mut ok = true;
+    if let Some(child) = child {
+        ok = read_until_exit(child, &|l: &str| say(l)).map(|s| s.success()).unwrap_or(false);
     }
-    let status = child.wait();
-    let mut ok = status.as_ref().map(|s| s.success()).unwrap_or(false);
     let mut msg = if ok { String::new() } else { "It stopped with an error. The end of the log says why.".to_string() };
     if ok {
         if let Some(after) = after {
-            let last = steps.len();
-            let note = |l: &str| say(l, last);
-            if let Err(e) = after(&note) {
+            if let Err(e) = after(&say) {
+                say(&e);
                 ok = false;
                 msg = e;
             }
@@ -226,6 +265,9 @@ fn follow(app: AppHandle, p: Project, action: String, id: String, mut child: std
 /// Stop a run and everything it started.
 pub fn stop(id: &str) -> bool {
     let Some((pid, _)) = running().lock().unwrap().get(id).cloned() else { return false };
+    if pid == 0 {
+        return false; // Get latest: short, and safer to let it finish.
+    }
     #[cfg(windows)]
     let mut cmd = {
         let mut c = Command::new("taskkill");
@@ -246,6 +288,11 @@ pub fn stop(id: &str) -> bool {
 
 /// Build release, Build APK: the manifest's command as it is.
 pub fn run_action(app: &AppHandle, p: &Project, which: &str) -> Result<(), String> {
+    if which == "pull" {
+        let p2 = p.clone();
+        let steps = vec![("Checking GitHub".into(), "Checking GitHub".into()), ("Getting the latest".into(), "Getting the latest".into())];
+        return start_job(app, p, "pull", steps, Box::new(move |say: &dyn Fn(&str)| crate::git::get_latest(&p2, say)));
+    }
     let a = p.manifest.action(which).ok_or("No such action.")?.clone();
     if which == "pc" {
         return update_pc(app, p);
@@ -309,9 +356,15 @@ pub struct PublishPlan {
     pub notes: String,
     /// Why it can't be published yet ('' when it can).
     pub problem: String,
+    /// The GitHub CLI: '' ready, "missing" or "signin" (the sheet offers to fix those).
+    pub gh: String,
 }
 
+/// What Publish would do, and anything in the way. Looks at GitHub first, so "the same as GitHub" is up to date.
 pub fn publish_plan(p: &Project) -> PublishPlan {
+    let gh = crate::git::gh();
+    let _ = crate::git::look(&p.dir);
+    let git = crate::git::state(&p.dir);
     let version = projects::read_version(p);
     let files = projects::release_files(p, &version);
     let changelog = std::fs::read_to_string(p.dir.join(&p.manifest.changelog)).unwrap_or_default();
@@ -325,6 +378,16 @@ pub fn publish_plan(p: &Project) -> PublishPlan {
         "The changelog has no section for this version yet."
     } else if files.iter().any(|f| !f.ready) {
         "Some files aren't built yet: Build release first."
+    } else if !git.linked {
+        "This folder isn't linked to GitHub, so Fuwa Dev can't check the release matches GitHub's code. Use Get latest first."
+    } else if git.behind > 0 {
+        "GitHub has newer code than this folder. Get latest, then Build release again, so the release matches GitHub."
+    } else if git.ahead > 0 || git.changes > 0 {
+        "This folder has changes that aren't on GitHub, so the release wouldn't match GitHub's code. Put them on GitHub first."
+    } else if gh == "missing" {
+        "Publishing uses the GitHub CLI, which isn't installed yet."
+    } else if gh == "signin" {
+        "The GitHub CLI isn't signed in yet. It's a one-time step."
     } else {
         ""
     };
@@ -334,6 +397,7 @@ pub fn publish_plan(p: &Project) -> PublishPlan {
         repo: p.manifest.repo.clone(),
         files,
         problem: problem.to_string(),
+        gh: gh.to_string(),
     }
 }
 
@@ -347,7 +411,7 @@ pub fn publish(app: &AppHandle, p: &Project) -> Result<(), String> {
     std::fs::create_dir_all(data_dir(app)).map_err(|e| e.to_string())?;
     std::fs::write(&notes, &plan.notes).map_err(|e| e.to_string())?;
     let dir = projects::release_dir(p, &plan.version);
-    let mut cmd = Command::new("gh");
+    let mut cmd = Command::new(crate::git::tool("gh"));
     cmd.args(["release", "create", &format!("v{}", plan.version), "--repo", &plan.repo, "--target", "main", "--title", &format!("{} {}", p.manifest.name, plan.version), "--notes-file"])
         .arg(&notes);
     for f in &plan.files {
@@ -365,6 +429,24 @@ mod tests {
     fn output_lines_come_out_plain() {
         assert_eq!(plain(b"\x1b[1m\x1b[32m   Compiling\x1b[0m serde v1\r\n"), "   Compiling serde v1");
         assert_eq!(plain("caf\u{e9}\n".as_bytes()), "caf\u{e9}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_ends_when_its_command_does_even_if_a_helper_keeps_the_output_open() {
+        // Like Gradle's daemon: something started by the build lives on with the output pipe.
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg("echo one; (sleep 30; echo late) & echo two; exit 0");
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let lines = std::cell::RefCell::new(Vec::new());
+        let t = Instant::now();
+        let status = read_until_exit(cmd.spawn().unwrap(), &|l: &str| lines.borrow_mut().push(l.to_string())).unwrap();
+        assert!(status.success());
+        assert!(t.elapsed() < Duration::from_secs(10), "took {:?}", t.elapsed());
+        assert_eq!(*lines.borrow(), vec!["one", "two"]);
+        let mut bad = Command::new("sh");
+        bad.arg("-c").arg("echo oops >&2; exit 3").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        assert!(!read_until_exit(bad.spawn().unwrap(), &|_| {}).unwrap().success());
     }
 
     #[test]
