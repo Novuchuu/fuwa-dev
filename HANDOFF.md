@@ -22,6 +22,8 @@ the "Fuwa Dev – one app for building all the Fuwa apps" canvas: B (cards) as t
 - `src-tauri/src/git.rs`: how a folder compares with GitHub (changed files, ahead, behind), looking at GitHub in the
   background every 5 minutes, **Get latest** (link if needed, put back build-made files, stash the rest, fast-forward
   to origin/main), and the GitHub CLI check for Publish. git runs with `GIT_OPTIONAL_LOCKS=0` and no prompts.
+- Shared folders: `git::shared_dirs` finds sibling folders an app builds with (fuwa-core) from `../` paths in its
+  Cargo.toml and svelte.config.js; Get latest and builds (`runner::build_with_shared`) catch those up first.
 - The run ends when the command exits, not when its output closes (Gradle's daemon inherits the pipe and never
   closes it); output still on its way is read for 1.5 s more.
 - `src/lib/live.svelte.ts`: the apps and the runs on screen. `Card.svelte` (home), `AppPage.svelte`,

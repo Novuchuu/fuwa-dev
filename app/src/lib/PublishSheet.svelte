@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { publishPlan, ghSetup, type AppInfo, type PublishPlan } from './api';
   import { start } from './live.svelte';
+  import { gitNote } from './fmt';
 
   /*
    * Publish: what the GitHub release will be (version, files, notes from the changelog), and one button. Nothing is
@@ -63,7 +64,7 @@
       {#if plan?.problem}
         <button type="button" class="btn" disabled={checking} onclick={check}>{checking ? 'Checking…' : 'Check again'}</button>
       {/if}
-      {#if plan?.problem && (app.git.behind || !app.git.linked || (app.git.changes && !app.git.ahead))}
+      {#if plan?.problem && gitNote(app)?.fix}
         <button type="button" class="btn go" onclick={latest}>Get latest</button>
       {:else if plan?.problem && plan.gh === 'missing'}
         <button type="button" class="btn go" onclick={() => setup('install')}>Install GitHub CLI</button>

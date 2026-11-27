@@ -40,6 +40,8 @@ export interface AppInfo {
   version: string;
   repo: string;
   git: GitState;
+  /** Folders next to it that it builds with (fuwa-core). */
+  shared: { name: string; git: GitState }[];
   files: ReleaseFile[];
   built: number;
   running: string;

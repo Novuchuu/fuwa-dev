@@ -56,6 +56,8 @@ struct AppInfo {
     version: String,
     repo: String,
     git: git::GitState,
+    /// Folders next to it that it builds with (fuwa-core), and how each compares with GitHub.
+    shared: Vec<git::Shared>,
     files: Vec<projects::ReleaseFile>,
     /// When this version's release files were last built (seconds since 1970), 0 if not yet.
     built: u64,
@@ -80,6 +82,16 @@ fn info(app: &tauri::AppHandle, p: &Project, all: &[runner::Run]) -> AppInfo {
     if let Some(pc) = steps.get_mut("pc") {
         pc.push("Installing".into());
     }
+    let shared = git::shared(p);
+    if !shared.is_empty() {
+        // Builds bring fuwa-core up to date first (runner::build_with_shared): that's their first step.
+        let names = shared.iter().map(|s| s.name.clone()).collect::<Vec<_>>().join(", ");
+        for a in ["build", "apk", "pc"] {
+            if let Some(list) = steps.get_mut(a) {
+                list.insert(0, names.chars().take(30).collect());
+            }
+        }
+    }
     steps.insert("publish".into(), vec!["Published".into()]);
     steps.insert("pull".into(), vec!["Checking GitHub".into(), "Getting the latest".into()]);
     let recent = all.iter().rev().filter(|r| r.app == id).take(6).cloned().collect();
@@ -96,6 +108,7 @@ fn info(app: &tauri::AppHandle, p: &Project, all: &[runner::Run]) -> AppInfo {
             git::state(&p.dir)
         },
         running: runner::busy(&id).unwrap_or_default(),
+        shared,
         version,
         files,
         built,

@@ -4,7 +4,7 @@ import { live, line, end, dismiss } from '$lib/live.svelte';
 import type { AppInfo } from '$lib/api';
 
 const g = (x: Partial<AppInfo['git']>): AppInfo['git'] => ({ linked: true, changes: 0, files: [], ahead: 0, behind: 0, branch: 'main', looked: 0, look_error: '', ...x });
-const app = (git: AppInfo['git']): AppInfo => ({ id: 'x', name: 'Fuwa Note', slug: 'fuwa-note', color: '#6b5a9c', tint: '#e6e1f2', icon: null, version: '0.2.0', repo: 'Novuchuu/fuwa-note', git, files: [], built: 0, running: '', usual: {}, steps: {}, recent: [] });
+const app = (git: AppInfo['git']): AppInfo => ({ id: 'x', name: 'Fuwa Note', slug: 'fuwa-note', color: '#6b5a9c', tint: '#e6e1f2', icon: null, version: '0.2.0', repo: 'Novuchuu/fuwa-note', git, shared: [], files: [], built: 0, running: '', usual: {}, steps: {}, recent: [] });
 
 describe('words and numbers', () => {
   it('says how long things took', () => {
@@ -37,6 +37,11 @@ describe('words and numbers', () => {
     expect(gitNote(app(g({ ahead: 2, behind: 1 })))?.fix).toBe('');
     expect(gitNote(app(g({ linked: false })))?.fix).toBe('Link and get latest');
     expect(gitNote({ ...app(g({ linked: false })), repo: '' })).toBeNull();
+    // Fuwa Plan builds with fuwa-core: its state shows on Plan's card.
+    const plan = { ...app(g({})), name: 'Fuwa Plan', shared: [{ name: 'fuwa-core', git: g({ behind: 2 }) }] };
+    expect(gitNote(plan)).toEqual({ text: 'fuwa-core has 2 newer updates on GitHub.', fix: 'Get latest' });
+    expect(gitNote({ ...plan, shared: [{ name: 'fuwa-core', git: g({}) }] })).toBeNull();
+    expect(gitNote({ ...plan, git: g({ behind: 1 }) })?.text).toBe('GitHub has 1 newer update.');
   });
   it('estimates what is left from earlier runs, or from the steps', () => {
     expect(progress(60, 360, 0, 4)).toEqual({ pct: (60 / 360) * 100, left: 'about 5 min left' });
@@ -51,7 +56,7 @@ describe('words and numbers', () => {
 });
 
 describe('a run on screen', () => {
-  it('keeps the newest output and its step, then the end', () => {
+  it('keeps the newest output and its step, then the end', async () => {
     live.runs.x = { action: 'build', step: 0, lines: [], started: Date.now(), ended: null };
     for (let i = 0; i < 450; i++) line({ id: 'x', line: 'line ' + i, step: i > 100 ? 2 : 1 });
     expect(live.runs.x.lines.length).toBe(400);
@@ -60,6 +65,9 @@ describe('a run on screen', () => {
     line({ id: 'x', line: 'late', step: 1 });
     expect(live.runs.x.step).toBe(2);
     end({ id: 'x', action: 'build', ok: true, secs: 300, msg: '' });
+    // The end shows once the apps have been read again (so the card never shows the old state).
+    expect(live.runs.x.ended).toBeNull();
+    await new Promise((r) => setTimeout(r, 0));
     expect(live.runs.x.ended).toEqual({ ok: true, secs: 300, msg: '' });
     line({ id: 'x', line: 'after the end', step: 3 });
     expect(live.runs.x.lines.at(-1)).toBe('late');

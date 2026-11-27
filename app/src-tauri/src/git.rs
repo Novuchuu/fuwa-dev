@@ -232,18 +232,109 @@ fn plain_error(e: &str) -> String {
 
 /* ---------- Get latest ---------- */
 
-/// Bring the folder up to GitHub's main, telling `say` each step. See the top of this file.
+/* ---------- shared folders (fuwa-core) ---------- */
+
+/// A folder next to an app that the app builds with (fuwa-core): its name, folder and how it compares with GitHub.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct Shared {
+    pub name: String,
+    #[serde(skip)]
+    pub dir: PathBuf,
+    pub git: GitState,
+}
+
+/// The folders next to this app that it builds from: any `../` path in its Cargo.toml or svelte.config.js that
+/// leads out of the app's folder into a sibling folder (Fuwa Plan's `../../../fuwa-core/rust` → `fuwa-core`).
+pub fn shared_dirs(p: &Project) -> Vec<PathBuf> {
+    let Some(parent) = p.dir.parent() else { return Vec::new() };
+    let mut out: Vec<PathBuf> = Vec::new();
+    for rel in ["app/src-tauri/Cargo.toml", "app/svelte.config.js"] {
+        let file = p.dir.join(rel);
+        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        let base = file.parent().unwrap_or(&p.dir);
+        for quoted in text.split('"').skip(1).step_by(2) {
+            if !quoted.starts_with("../") || quoted.len() > 200 {
+                continue;
+            }
+            // Walk the path by hand (no need for it to exist yet), then see which sibling folder it lands in.
+            let mut at = base.to_path_buf();
+            for part in quoted.split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => {
+                        at.pop();
+                    }
+                    x => at.push(x),
+                }
+            }
+            if at.starts_with(&p.dir) {
+                continue;
+            }
+            if let Ok(rest) = at.strip_prefix(parent) {
+                if let Some(first) = rest.components().next() {
+                    let sib = parent.join(first);
+                    if sib != p.dir && !out.contains(&sib) {
+                        out.push(sib);
+                    }
+                }
+            }
+        }
+    }
+    out.truncate(4);
+    out
+}
+
+pub fn shared(p: &Project) -> Vec<Shared> {
+    shared_dirs(p)
+        .into_iter()
+        .map(|dir| {
+            look_soon(&dir, false);
+            Shared { name: dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), git: if dir.is_dir() { state(&dir) } else { GitState::default() }, dir }
+        })
+        .collect()
+}
+
+/// The GitHub repo for a shared folder: from its own git if it has one, otherwise the app's owner and the
+/// folder's name (Novuchuu/fuwa-plan → Novuchuu/fuwa-core).
+fn shared_repo(p: &Project, dir: &Path) -> String {
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let owner = p.manifest.repo.split('/').next().unwrap_or("");
+    if owner.is_empty() || name.is_empty() { String::new() } else { format!("{owner}/{name}") }
+}
+
+/// Get latest: the shared folders (fuwa-core) first, then the app.
 pub fn get_latest(p: &Project, say: &dyn Fn(&str)) -> Result<(), String> {
-    let dir = &p.dir;
+    catch_up_shared(p, say)?;
+    catch_up(&p.dir, &p.manifest.repo, &p.manifest.name, &p.manifest.version, say)
+}
+
+/// Bring each shared folder up to GitHub (a missing one is downloaded). Before a build, a problem here is only a
+/// warning: the build goes on with what's there.
+pub fn catch_up_shared(p: &Project, say: &dyn Fn(&str)) -> Result<(), String> {
+    for dir in shared_dirs(p) {
+        let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let repo = shared_repo(p, &dir);
+        say(&format!("{} uses {name}: bringing it up to date first", p.manifest.name));
+        if !dir.exists() {
+            std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make the {name} folder: {e}"))?;
+        }
+        catch_up(&dir, &repo, &name, "package.json", say).map_err(|e| format!("{name}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Bring one folder up to GitHub's main, telling `say` each step. See the top of this file. `version_file` is where
+/// its version is read, for the last line.
+fn catch_up(dir: &Path, repo: &str, name: &str, version_file: &str, say: &dyn Fn(&str)) -> Result<(), String> {
     let run = |args: &[&str], limit: Duration| git_out(dir, args, limit).map_err(|e| plain_error(&e));
     if !is_linked(dir) {
-        if p.manifest.repo.is_empty() {
+        if repo.is_empty() {
             return Err("fuwa-app.json doesn't say which GitHub repo (\"repo\"), so there's nothing to link to.".into());
         }
-        say(&format!("Linking this folder to github.com/{}", p.manifest.repo));
+        say(&format!("Linking {name} to github.com/{repo}"));
         run(&["init", "--quiet"], QUICK)?;
         run(&["symbolic-ref", "HEAD", "refs/heads/main"], QUICK)?;
-        run(&["remote", "add", "origin", &format!("https://github.com/{}.git", p.manifest.repo)], QUICK)?;
+        run(&["remote", "add", "origin", &format!("https://github.com/{repo}.git")], QUICK)?;
     }
     say("Checking GitHub");
     run(&["fetch", "origin"], NET)?;
@@ -277,7 +368,14 @@ pub fn get_latest(p: &Project, say: &dyn Fn(&str)) -> Result<(), String> {
     if mine > 0 {
         let label = format!("Fuwa Dev kept these before Get latest ({})", today());
         say(&format!("Keeping your {mine} changed file{} aside in git's stash: \"{label}\"", if mine == 1 { "" } else { "s" }));
-        run(&["stash", "push", "--quiet", "-m", &label], QUICK)?;
+        // A stash is saved like a commit, so git wants a name and email. Many PCs never set one (git then stops
+        // with "Please tell me who you are"); Fuwa Dev lends its own for this one command, and leaves git's settings alone.
+        let mut args: Vec<&str> = Vec::new();
+        if run(&["config", "user.email"], QUICK).map(|e| e.trim().is_empty()).unwrap_or(true) {
+            args.extend(["-c", "user.name=Fuwa Dev", "-c", "user.email=fuwa-dev@localhost"]);
+        }
+        args.extend(["stash", "push", "--quiet", "-m", &label]);
+        run(&args, QUICK)?;
     }
     say("Getting the latest");
     let before = run(&["rev-parse", "HEAD"], QUICK)?;
@@ -285,11 +383,16 @@ pub fn get_latest(p: &Project, say: &dyn Fn(&str)) -> Result<(), String> {
     let after = run(&["rev-parse", "HEAD"], QUICK)?;
     let _ = run(&["branch", "--quiet", "--set-upstream-to=origin/main"], QUICK);
     looks().lock().unwrap().insert(dir.to_path_buf(), (now(), String::new(), false));
-    let version = crate::projects::read_version(p);
+    let version = std::fs::read_to_string(dir.join(version_file))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("version").and_then(|x| x.as_str()).map(str::to_string))
+        .map(|v| format!(" {v}"))
+        .unwrap_or_default();
     if before == after {
-        say(&format!("Already the latest: {} {version}.", p.manifest.name));
+        say(&format!("Already the latest: {name}{version}."));
     } else {
-        say(&format!("Done: {} {version}, the same as GitHub.", p.manifest.name));
+        say(&format!("Done: {name}{version}, the same as GitHub."));
     }
     if mine > 0 {
         say("Your earlier files are in git's stash if you ever need them (git stash list).");
@@ -370,6 +473,26 @@ mod tests {
     }
 
     #[test]
+    fn plan_builds_with_the_fuwa_core_next_to_it() {
+        let root = std::env::temp_dir().join(format!("fuwa-dev-shared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let plan = root.join("fuwa-plan");
+        std::fs::create_dir_all(plan.join("app/src-tauri")).unwrap();
+        std::fs::write(plan.join("fuwa-app.json"), r#"{"name":"Fuwa Plan","slug":"fuwa-plan","repo":"Novuchuu/fuwa-plan"}"#).unwrap();
+        std::fs::write(plan.join("app/src-tauri/Cargo.toml"), "[dependencies]\nfuwa-core = { path = \"../../../fuwa-core/rust\" }\nx = { path = \"../local\" }\n").unwrap();
+        std::fs::write(plan.join("app/svelte.config.js"), "alias: { \"@fuwa/core\": \"../../fuwa-core/src\" },").unwrap();
+        let p = crate::projects::load(&plan).unwrap();
+        assert_eq!(shared_dirs(&p), vec![root.join("fuwa-core")]);
+        assert_eq!(shared_repo(&p, &root.join("fuwa-core")), "Novuchuu/fuwa-core");
+        let note = root.join("fuwa-note");
+        std::fs::create_dir_all(note.join("app/src-tauri")).unwrap();
+        std::fs::write(note.join("fuwa-app.json"), r#"{"slug":"fuwa-note"}"#).unwrap();
+        std::fs::write(note.join("app/src-tauri/Cargo.toml"), "[dependencies]\ntauri = \"2\"\n").unwrap();
+        assert!(shared_dirs(&crate::projects::load(&note).unwrap()).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn today_is_a_date() {
         let t = today();
         assert_eq!(t.len(), 10);
@@ -386,6 +509,14 @@ mod tests {
         };
         if Command::new("git").arg("--version").output().is_err() {
             return;
+        }
+        // Like a fresh Windows PC: no name or email set up for git, and no system settings.
+        let empty = std::env::temp_dir().join(format!("fuwa-dev-gitconfig-{}", std::process::id()));
+        std::fs::write(&empty, "").unwrap();
+        // SAFETY: the only test that runs git; nothing else reads these.
+        unsafe {
+            std::env::set_var("GIT_CONFIG_GLOBAL", &empty);
+            std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
         }
         let root = std::env::temp_dir().join(format!("fuwa-dev-git-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
