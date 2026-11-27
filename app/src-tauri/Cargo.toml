@@ -1,6 +1,6 @@
 [package]
 name = "fuwa-dev"
-version = "0.2.2"
+version = "0.2.3"
 description = "One place to build, update and release the Fuwa apps"
 authors = ["Novuchuu"]
 edition = "2024"

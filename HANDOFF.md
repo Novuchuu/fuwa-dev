@@ -27,6 +27,9 @@ the "Fuwa Dev – one app for building all the Fuwa apps" canvas: B (cards) as t
 - Android builds run `gradlew --stop` first (`runner::gradle_stop`, skipped while another app builds for Android):
   the leftover daemon locks gen\android\app\build. A failed build whose output or apk\build-log.txt says
   AccessDeniedException gets a plain message.
+- Android builds also clear `gen/android/app/build/generated` first (`runner::clear_generated`, 5 tries). On the PC
+  the lock on `buildConfig` wasn't Gradle's: Documents is backed up by Google Drive (`.tmp.driveupload`), which
+  `runner::syncer` detects and names in the error.
 - The run ends when the command exits, not when its output closes (Gradle's daemon inherits the pipe and never
   closes it); output still on its way is read for 1.5 s more.
 - `src/lib/live.svelte.ts`: the apps and the runs on screen. `Card.svelte` (home), `AppPage.svelte`,
