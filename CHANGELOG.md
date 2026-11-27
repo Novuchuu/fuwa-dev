@@ -8,7 +8,8 @@ Fixes from the first real releases on Windows (Fuwa Note 0.3.0, Fuwa Focus 0.6.0
   differ from GitHub, a note on the card offers Get latest. It puts aside files you changed (in git's stash), so
   nothing is lost. A folder that isn't linked to GitHub yet can be linked from the same note.
 - Build release no longer stays on "Building" after the Android step. The run ends when the build script does, even
-  though Gradle's helper keeps running in the background.
+  though Gradle's helper keeps running in the background. The progress bar follows the steps too: once every step
+  is done it says "finishing up" instead of "about 3 min left".
 - Publish checks first that the GitHub CLI is installed and signed in, and has buttons to install it or sign in.
   It also won't publish from a folder that isn't the same as GitHub.
 - Files that builds change by themselves (Cargo.lock, package-lock.json, gradlew) no longer count as

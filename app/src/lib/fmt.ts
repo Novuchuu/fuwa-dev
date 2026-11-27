@@ -54,13 +54,18 @@ export function gitNote(a: AppInfo): { text: string; fix: string } | null {
   return null;
 }
 
-/** How far along a run is (0–100) and the words for what's left, from how long it usually takes. */
+/**
+ * How far along a run is (0–100) and the words for what's left. Time from earlier runs gives the estimate; the steps
+ * the run has reached can only move it forward. Once every step is done it says so instead of guessing minutes.
+ */
 export function progress(elapsedSecs: number, usualSecs: number, step: number, steps: number): { pct: number; left: string } {
+  const byStep = steps ? Math.min(95, (step / steps) * 100) : 0;
+  if (steps && step >= steps) return { pct: 95, left: 'finishing up' };
   if (usualSecs > 0) {
-    const pct = Math.min(95, (elapsedSecs / usualSecs) * 100);
+    const pct = Math.max(byStep, Math.min(95, (elapsedSecs / usualSecs) * 100));
     const rest = usualSecs - elapsedSecs;
     const left = rest > 90 ? `about ${Math.round(rest / 60)} min left` : rest > 0 ? 'almost done' : 'taking longer than usual';
     return { pct, left };
   }
-  return { pct: steps ? Math.min(95, (step / steps) * 100) : 0, left: '' };
+  return { pct: byStep, left: '' };
 }

@@ -43,6 +43,10 @@ describe('words and numbers', () => {
     expect(progress(350, 360, 3, 4).left).toBe('almost done');
     expect(progress(500, 360, 3, 4)).toEqual({ pct: 95, left: 'taking longer than usual' });
     expect(progress(10, 0, 2, 4)).toEqual({ pct: 50, left: '' });
+    // Ahead of the clock: the steps move the bar on.
+    expect(progress(60, 360, 3, 4).pct).toBe(75);
+    // Every step done (the log says Done): no more "about 3 min left".
+    expect(progress(60, 360, 4, 4)).toEqual({ pct: 95, left: 'finishing up' });
   });
 });
 
