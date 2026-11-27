@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.2 (27 November 2026)
+
+- Build release and Build APK stop Gradle's leftover helper first (`gradlew --stop`). It kept the Android build
+  folder open, so the next APK build failed with "AccessDeniedException" (Focus 0.6.0, Note 0.3.1). It's left alone
+  while another app is building for Android.
+- If a build still fails that way, Fuwa Dev says what happened in plain words, stops the helper, and asks you to
+  press Build again.
+
 ## 0.2.1 (27 November 2026)
 
 - Apps that build with fuwa-core (Fuwa Plan) bring the fuwa-core folder next to them up to GitHub first, on Get

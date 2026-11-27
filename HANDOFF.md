@@ -24,6 +24,9 @@ the "Fuwa Dev – one app for building all the Fuwa apps" canvas: B (cards) as t
   to origin/main), and the GitHub CLI check for Publish. git runs with `GIT_OPTIONAL_LOCKS=0` and no prompts.
 - Shared folders: `git::shared_dirs` finds sibling folders an app builds with (fuwa-core) from `../` paths in its
   Cargo.toml and svelte.config.js; Get latest and builds (`runner::build_with_shared`) catch those up first.
+- Android builds run `gradlew --stop` first (`runner::gradle_stop`, skipped while another app builds for Android):
+  the leftover daemon locks gen\android\app\build. A failed build whose output or apk\build-log.txt says
+  AccessDeniedException gets a plain message.
 - The run ends when the command exits, not when its output closes (Gradle's daemon inherits the pipe and never
   closes it); output still on its way is read for 1.5 s more.
 - `src/lib/live.svelte.ts`: the apps and the runs on screen. `Card.svelte` (home), `AppPage.svelte`,
