@@ -7,6 +7,16 @@ A card's **More** opens that app's page: the same buttons plus **Build APK**, th
 folder and the last log, and while something runs, its steps, how long is left and the output as it comes. Builds
 keep going while you look at another app.
 
+## Shared scripts
+
+The Windows build scripts for every Fuwa app live in `tools/shared`. Each app keeps a one-line file of the same name and passes its own folder. `fuwa-app.json` supplies the name, the slug and the GitHub repo.
+
+`build-apk.bat` takes a signing mode. Plan and Note pass `make`, which creates `signing\<slug>-release.keystore` when that file is missing. Focus and Cards pass `test`, which signs with the test key when the release key is missing. Note's key alias is `fuwanote`. Plan, Focus and Cards use `fuwa`. Changing an alias would make an existing keystore stop signing updates.
+
+`build-all.bat verify` checks that `../fuwa-core` sits next to the app, then runs that app's `npm run verify`. The updater and `install-plain.bat` look for the same `../fuwa-core/src` folder and clone it once with `gh` when it is missing.
+
+`files.rs` stays in each app. Plan and Focus save `.fuwa` and `.org` files. Note saves `.json`, `.md` and `.txt`. `pc.rs` stays too. It is the Windows tray and the start-with-Windows entry, and the label is the product name. Note has no tray module.
+
 ## Install
 
 Double-click **`Install Fuwa Dev.bat`** (or the **Update Fuwa Dev on this PC** shortcut): the same small window as

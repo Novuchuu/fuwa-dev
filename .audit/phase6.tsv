@@ -1,0 +1,6 @@
+ts	phase	decision	why	evidence	result
+2026-12-01T06:10:00Z	frame	one home in fuwa-dev/tools/shared, apps keep a one-line wrapper	the phase asks to delete the per-app copies in the same wave	tools/shared	open
+2026-12-01T06:20:00Z	rust	lifted update.rs into fuwa-core and left files.rs and pc.rs	update.rs differs only by the apk slug; files.rs allows different endings; pc.rs is the tray and Note has none	/agent/repos/fuwa-core/rust/src/update.rs	tests green
+2026-12-01T06:25:00Z	sign	build-apk keeps make for Plan and Note, test for Focus and Cards, alias fuwanote for Note	a shared signer must not change an existing keystore alias or Focus's test-key fallback	tools/shared/build-apk.bat	open
+2026-12-01T06:30:00Z	note	Note's make-release follows the Plan and Focus script, and this branch sits on the port 1460 branch	Note's copy had drifted, and the port pull request is the current Note head	origin/cursor/note-dev-port-1460-3f3b	open
+2026-12-01T06:32:00Z	check	cargo test 23 passed, phone_app test passed, layout.py verify on Note exited 0	prove the shared path and the slug	/tmp/cargo-core.log /tmp/layout-note.log	tests green
