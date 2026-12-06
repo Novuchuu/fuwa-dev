@@ -127,7 +127,12 @@ impl Manifest {
         }
         self.release_files.retain(|f| !f.is_empty() && !f.contains(['/', '\\', ':']) && f.len() <= 100);
         if self.release_files.is_empty() {
-            self.release_files = vec!["{slug}-{version}-setup.exe".into(), "{slug}-{version}.apk".into(), "SHA256SUMS.txt".into()];
+            self.release_files = vec![
+                "{slug}-{version}-setup.exe".into(),
+                "{slug}-{version}.apk".into(),
+                "SHA256SUMS.txt".into(),
+                "SHA256SUMS.txt.minisig".into(),
+            ];
         }
         self.install_dir = short(&self.install_dir, 60).replace(['/', '\\', ':'], "");
         if self.install_dir.is_empty() || self.install_dir.starts_with('.') {
@@ -497,6 +502,7 @@ mod tests {
         assert_eq!(m.build.steps.len(), 4);
         assert_eq!(m.install_dir, "Fuwa Focus");
         assert_eq!(m.fill(&m.release_files[0], "0.5.0"), "fuwa-focus-0.5.0-setup.exe");
+        assert_eq!(m.release_files[3], "SHA256SUMS.txt.minisig");
         assert_eq!(m.fill(&m.release_dir, "0.5.0"), "release/0.5.0");
     }
 
@@ -581,7 +587,15 @@ mod tests {
         std::fs::write(d.join("release/0.2.0/fuwa-note-0.2.0.apk"), "x").unwrap();
         let p = load(&d).unwrap();
         let files = release_files(&p, "0.2.0");
-        assert_eq!(files.iter().map(|f| (f.name.as_str(), f.ready)).collect::<Vec<_>>(), vec![("fuwa-note-0.2.0-setup.exe", false), ("fuwa-note-0.2.0.apk", true), ("SHA256SUMS.txt", false)]);
+        assert_eq!(
+            files.iter().map(|f| (f.name.as_str(), f.ready)).collect::<Vec<_>>(),
+            vec![
+                ("fuwa-note-0.2.0-setup.exe", false),
+                ("fuwa-note-0.2.0.apk", true),
+                ("SHA256SUMS.txt", false),
+                ("SHA256SUMS.txt.minisig", false),
+            ]
+        );
         let s = &p.manifest.build.steps;
         assert_eq!(step_after(s, "  [1/3] Packages", 0), 1);
         assert_eq!(step_after(s, "   Compiling serde", 1), 1);

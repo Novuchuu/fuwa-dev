@@ -3,3 +3,7 @@ Fuwa Dev Setup.exe
 app/node_modules/
 tools/last-update-log.txt
 *.lnk
+
+# signing\ holds an app's Android keystore and the minisign release secret (fuwa-release.key).
+# Leave this ignored. The scripts never create a key and the secret is never committed.
+signing/

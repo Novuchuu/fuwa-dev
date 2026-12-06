@@ -15,6 +15,15 @@ The Windows build scripts for every Fuwa app live in `tools/shared`. Each app ke
 
 `build-all.bat verify` checks that `../fuwa-core` sits next to the app, then runs that app's `npm run verify`. The updater and `install-plain.bat` look for the same `../fuwa-core/src` folder and clone it once with `gh` when it is missing.
 
+After the checksum file is written, `build-all.bat` signs it. fuwa-core checks these two files in `release\<version>\`:
+
+- `SHA256SUMS.txt`
+- `SHA256SUMS.txt.minisig`
+
+The secret key is the passwordless Ed25519 file `signing\fuwa-release.key`. Its public half is `tools/shared/fuwa-release.pub`. `minisign.exe` is `signing\minisign.exe`, or `minisign` on PATH. The build runs `minisign -S -s signing\fuwa-release.key -m SHA256SUMS.txt -x SHA256SUMS.txt.minisig`, then checks that signature. If the key or minisign is missing, or the signature does not match, the build stops and nothing is published. The scripts never create a key. A minisign 2 key of the other kind does not check out. `make-release.bat` uploads `SHA256SUMS.txt.minisig` with the installer and the checksum file.
+
+`signing\` stays in each app's `.gitignore` (the line is `signing/`). That folder also holds the Android keystore. The secret key is not committed.
+
 `files.rs` stays in each app. Plan and Focus save `.fuwa` and `.org` files. Note saves `.json`, `.md` and `.txt`. `pc.rs` stays too. It is the Windows tray and the start-with-Windows entry, and the label is the product name. Note has no tray module.
 
 ## Install
@@ -40,7 +49,7 @@ Everything else follows the usual Fuwa layout, so that's all a new app needs. Ea
 | `version` | `app/package.json` | Where the version is read |
 | `versionFiles` | package.json, package-lock.json, tauri.conf.json, Cargo.toml, Cargo.lock | Where **Version** writes it |
 | `changelog` | `CHANGELOG.md` | The release notes come from this version's section (`## [1.2.0]` or `## 1.2.0 (date)`) |
-| `releaseDir` / `releaseFiles` | `release/{version}` / `{slug}-{version}-setup.exe`, `{slug}-{version}.apk`, `SHA256SUMS.txt` | What **Publish** uploads |
+| `releaseDir` / `releaseFiles` | `release/{version}` / `{slug}-{version}-setup.exe`, `{slug}-{version}.apk`, `SHA256SUMS.txt`, `SHA256SUMS.txt.minisig` | What **Publish** uploads |
 | `build` | `build-all.bat nopause` | **Build release** |
 | `apk` | `build-apk.bat` | **Build APK** |
 | `pc` | `npm run tauri build -- --bundles nsis` in `app` | **Update this PC** (then installs the newest `*-setup.exe` from `installers` quietly and opens the app) |

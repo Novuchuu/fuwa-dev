@@ -1,6 +1,6 @@
 # the app build window: the friendly face of build-all.bat (double-click build-all.bat to open it).
 # Type the version, press Build, and it makes the Windows installer and the signed Android APK in
-# release\<version>\ (with SHA256SUMS.txt), showing the steps instead of a console. Optionally it also updates
+# release\<version>\ (with SHA256SUMS.txt and SHA256SUMS.txt.minisig), showing the steps instead of a console. Optionally it also updates
 # the app on this PC with the new installer. The full output goes to tools\last-build-log.txt.
 # Same look as tools\updater.ps1.
 param([string]$AppRoot, [switch]$SelfTest)
@@ -330,7 +330,7 @@ $xaml = $xaml.Replace('__APP_NAME__', $script:AppName)
         $mins = [Math]::Round(((Get-Date) - $script:started).TotalMinutes)
         $ui.Eta.Text = if ($mins -lt 1) { 'Took under a minute' } elseif ($mins -eq 1) { 'Took about a minute' } else { "Took about $mins minutes" }
         $ui.Heading.Text = "$($script:AppName) $($script:ver) is ready " + [char]0x2740
-        $ui.Sub.Text = "In release\$($script:ver): the Windows installer, the Android app and SHA256SUMS.txt."
+        $ui.Sub.Text = "In release\$($script:ver): the Windows installer, the Android app, SHA256SUMS.txt and SHA256SUMS.txt.minisig."
         if ($script:testKey) {
             $ui.Sub.Text += ' The Android app is signed with the TEST key (signing\ is missing), so don''t share it.'
             $ui.Sub.Foreground = $brush.ConvertFromString('#A4473F')

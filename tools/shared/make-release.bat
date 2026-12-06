@@ -1,6 +1,7 @@
 @echo off
 rem Makes a GitHub release in one go: gets the latest code from GitHub, builds both apps (build-all.bat), and
 rem publishes them as a release with the notes from CHANGELOG.md. It asks before publishing anything.
+rem The release includes SHA256SUMS.txt.minisig. That signature is checked before anything is uploaded.
 rem
 rem   make-release.bat APPDIR           get the code, build, publish
 rem   make-release.bat APPDIR nobuild   publish what's already in release\<version> (when build-all.bat just ran)
@@ -115,12 +116,14 @@ if /i not "%MODE%"=="nobuild" (
   )
   if errorlevel 1 goto fail
 )
-for %%f in ("%SLUG%-%VER%-setup.exe" "%SLUG%-%VER%.apk" "SHA256SUMS.txt") do (
+for %%f in ("%SLUG%-%VER%-setup.exe" "%SLUG%-%VER%.apk" "SHA256SUMS.txt" "SHA256SUMS.txt.minisig") do (
   if not exist "%REL%\%%~f" (
     echo   %%~f is missing from release\%VER%. Run without "nobuild" to build it.
     goto fail
   )
 )
+call "%~dp0sign-sums.bat" "%HERE%" "%REL%" verify
+if errorlevel 1 goto fail
 findstr /c:"No release key found" "%HERE%\apk\build-log.txt" >nul 2>nul
 if not errorlevel 1 (
   echo   The APK in release\%VER% was signed with the TEST key. Nothing was published.
@@ -133,6 +136,7 @@ echo   Ready: %NAME% %VER%
 echo     release\%VER%\%SLUG%-%VER%-setup.exe
 echo     release\%VER%\%SLUG%-%VER%.apk
 echo     release\%VER%\SHA256SUMS.txt
+echo     release\%VER%\SHA256SUMS.txt.minisig
 echo   Notes: release\%VER%\notes.md  ^(from CHANGELOG.md^)
 echo   Code: %SHA:~0,7% on main
 echo.
@@ -141,7 +145,7 @@ if errorlevel 2 (
   echo   Not published. Run "make-release.bat nobuild" when you're ready.
   goto fail
 )
-gh release create v%VER% --repo %REPO% --target %SHA% --title "%NAME% %VER%" --notes-file "%NOTES%" "%REL%\%SLUG%-%VER%-setup.exe" "%REL%\%SLUG%-%VER%.apk" "%REL%\SHA256SUMS.txt"
+gh release create v%VER% --repo %REPO% --target %SHA% --title "%NAME% %VER%" --notes-file "%NOTES%" "%REL%\%SLUG%-%VER%-setup.exe" "%REL%\%SLUG%-%VER%.apk" "%REL%\SHA256SUMS.txt" "%REL%\SHA256SUMS.txt.minisig"
 if errorlevel 1 goto fail
 echo.
 echo   Published: https://github.com/%REPO%/releases/tag/v%VER%

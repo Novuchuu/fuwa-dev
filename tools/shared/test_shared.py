@@ -113,6 +113,53 @@ def release_notes_pattern_matches_each_changelog() -> None:
         print(f"release notes match {path.parent.name} {version}")
 
 
+def checksums_are_signed_and_the_secret_stays_out() -> None:
+    import base64
+
+    pub_path = HERE / "fuwa-release.pub"
+    pub = pub_path.read_text(encoding="utf-8")
+    line = next(
+        (ln.strip() for ln in pub.splitlines() if ln.strip() and not ln.startswith("untrusted comment:")),
+        "",
+    )
+    raw = base64.b64decode(line)
+    if len(raw) != 42 or raw[:2] != b"Ed":
+        fail("fuwa-release.pub is not an Ed25519 minisign public key")
+    key_id = raw[2:10][::-1].hex().upper()
+    if key_id not in pub or line != "RWSN03CLnMgIN8rq+RsYDunRnAH0lh1MSnABtFNEhzHP6xBbLqarR0lw":
+        fail(f"public key does not match the release key {key_id}")
+    root = HERE.parent.parent
+    sign = (HERE / "sign-sums.bat").read_text(encoding="utf-8")
+    build = (HERE / "build-all.bat").read_text(encoding="utf-8")
+    release = (HERE / "make-release.bat").read_text(encoding="utf-8")
+    notes = (HERE / "release-notes.ps1").read_text(encoding="utf-8")
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    ignore = (root / ".gitignore").read_text(encoding="utf-8")
+    projects = (root / "app/src-tauri/src/projects.rs").read_text(encoding="utf-8")
+    for name, text in (
+        ("sign-sums.bat", sign),
+        ("build-all.bat", build),
+        ("make-release.bat", release),
+    ):
+        if "-G" in text:
+            fail(f"{name} would generate a key")
+    if 'signing\\fuwa-release.key' not in sign or "SHA256SUMS.txt.minisig" not in sign:
+        fail("sign-sums.bat does not sign SHA256SUMS.txt with signing\\fuwa-release.key")
+    if "signing\\minisign.exe" not in sign or "where minisign" not in sign:
+        fail("sign-sums.bat does not look for minisign.exe in signing\\ or on PATH")
+    if 'sign-sums.bat" "%HERE%" "%REL%"' not in build:
+        fail("build-all.bat does not sign after writing SHA256SUMS.txt")
+    if 'sign-sums.bat" "%HERE%" "%REL%" verify' not in release:
+        fail("make-release.bat does not check the signature before publishing")
+    if '"%REL%\\SHA256SUMS.txt.minisig"' not in release:
+        fail("make-release.bat does not upload SHA256SUMS.txt.minisig")
+    if "SHA256SUMS.txt.minisig" not in notes or "SHA256SUMS.txt.minisig" not in projects:
+        fail("the release notes or the publish file list omit SHA256SUMS.txt.minisig")
+    if "signing/" not in ignore or "signing/" not in readme:
+        fail("signing/ is not kept gitignored in the docs")
+    print("checksum signing uses fuwa-release.key and publishes SHA256SUMS.txt.minisig")
+
+
 def bats_point_at_one_core_check() -> None:
     build_all = (HERE / "build-all.bat").read_text(encoding="utf-8")
     updater = (HERE / "updater.ps1").read_text(encoding="utf-8")
@@ -130,4 +177,5 @@ if __name__ == "__main__":
     layout_finds_core_and_runs_verify()
     release_notes_pattern_matches_each_changelog()
     bats_point_at_one_core_check()
+    checksums_are_signed_and_the_secret_stays_out()
     print("shared script checks passed")

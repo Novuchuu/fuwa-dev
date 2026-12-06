@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A release signs `SHA256SUMS.txt` with the minisign release key and publishes `SHA256SUMS.txt.minisig` beside it. The secret stays in `signing\fuwa-release.key`. The scripts do not create a key, and that folder stays gitignored.
+
 ## 0.2.3 (27 November 2026)
 
 - The APK "Access denied" error came back with 0.2.2 (Note 0.3.1): the locked folder was an empty one Gradle makes
