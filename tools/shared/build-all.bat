@@ -1,5 +1,6 @@
 @echo off
 rem Builds the Windows installer and the signed Android APK into release\<version>\.
+rem Then signs SHA256SUMS.txt into SHA256SUMS.txt.minisig (sign-sums.bat). Never creates a key.
 rem The app's build-all.bat passes the app folder. "verify" runs that app's npm run verify
 rem after checking that ..\fuwa-core is next to the app. "nopause" does not wait at the end.
 setlocal
@@ -78,11 +79,18 @@ if not exist "%REL%" mkdir "%REL%"
 copy /y "%SETUP%" "%REL%\%SLUG%-%VER%-setup.exe" >nul
 copy /y "%HERE%\apk\%SLUG%-latest.apk" "%REL%\%SLUG%-%VER%.apk" >nul
 powershell -NoProfile -Command "Get-FileHash -Algorithm SHA256 -LiteralPath '%REL%\%SLUG%-%VER%-setup.exe','%REL%\%SLUG%-%VER%.apk' | ForEach-Object { $_.Hash.ToLower() + '  ' + (Split-Path $_.Path -Leaf) } | Set-Content -Encoding ascii -LiteralPath '%REL%\SHA256SUMS.txt'"
+if errorlevel 1 (
+  echo   Could not write SHA256SUMS.txt.
+  goto signfail
+)
+call "%~dp0sign-sums.bat" "%HERE%" "%REL%"
+if errorlevel 1 goto signfail
 echo.
 echo   Done. In release\%VER%:
 echo     %SLUG%-%VER%-setup.exe
 echo     %SLUG%-%VER%.apk
 echo     SHA256SUMS.txt
+echo     SHA256SUMS.txt.minisig
 findstr /c:"No release key found" "%HERE%\apk\build-log.txt" >nul 2>nul
 if not errorlevel 1 (
   echo.
@@ -93,6 +101,13 @@ if not errorlevel 1 (
 echo.
 if /i not "%MODE%"=="nopause" pause
 exit /b 0
+
+:signfail
+echo.
+echo   Stopped: SHA256SUMS.txt was not signed. This is not a release.
+echo.
+if /i not "%MODE%"=="nopause" pause
+exit /b 1
 
 :fail
 echo.
