@@ -1,0 +1,13 @@
+---
+description: Fuwa / fuwa-dev agent defaults
+alwaysApply: true
+---
+
+- Read `AGENTS.md` at the repo root before exploring or changing code.
+- Fuwa is local-first and private: no telemetry, cloud backends, or user accounts in app code.
+- Never commit, log, or generate signing material (`signing/`, minisign secret keys, Android keystores, passwords).
+- Before opening a PR on fuwa-dev: `cd app && npm run verify`, `cd app/src-tauri && cargo test`, and `python3 tools/shared/test_shared.py` when touching `tools/shared/`.
+- Keep diffs small and scoped; match existing Rust/TS style and module docs.
+- Shared release logic lives in `tools/shared/` — edit the canonical scripts here, not only app-repo copies.
+- Do not run full `build-all.bat` / `make-release.bat` / APK builds in cloud agents unless explicitly requested (Windows + Android SDK + keys).
+- Update `AGENTS.md` (and `.cursor/skills/fuwa-release/SKILL.md` if release flow changes) in the same PR as command or layout changes.
