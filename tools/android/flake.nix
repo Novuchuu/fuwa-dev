@@ -19,7 +19,7 @@
       buildToolsVersion = "37.0.0";
       ndkVersion = "30.0.16248370";
       android = pkgs.androidenv.composeAndroidPackages {
-        platformVersions = [ "37.2" "36" ];
+        platformVersions = [ "37.0" "37.2" "36" ]; # AGP maps compileSdk 37 to android-37.0
         buildToolsVersions = [ buildToolsVersion "36.0.0" ];
         includeNDK = true;
         ndkVersions = [ ndkVersion ];
@@ -29,6 +29,8 @@
       };
       sdk = android.androidsdk;
       sdkRoot = "${sdk}/libexec/android-sdk";
+      # Tauri's beforeBuildCommand may also build the desktop fuwa-syncd helper on the host, which links GTK/WebKit.
+      desktopLibs = with pkgs; [ glib gtk3 webkitgtk_4_1 libsoup_3 cairo pango gdk-pixbuf atk openssl librsvg dbus ];
       rust = pkgs.rust-bin.stable.latest.default.override {
         targets = [
           "aarch64-linux-android"
@@ -41,6 +43,9 @@
     {
       devShells.${system}.default = pkgs.mkShell {
         packages = [ sdk rust pkgs.jdk17 pkgs.nodejs_22 pkgs.pkg-config pkgs.minisign pkgs.python3 ];
+        buildInputs = desktopLibs;
+        # The prebuilt @tauri-apps/cli binary from npm needs liblzma at runtime.
+        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.xz ];
         JAVA_HOME = "${pkgs.jdk17.home}";
         ANDROID_HOME = sdkRoot;
         ANDROID_SDK_ROOT = sdkRoot;
