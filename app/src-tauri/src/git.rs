@@ -445,10 +445,17 @@ pub fn release_tag_exists(repo: &str, version: &str) -> Result<bool, String> {
     let mut c = Command::new(tool("gh"));
     c.args(["release", "view", &tag, "--repo", repo])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     hide_window(&mut c);
-    Ok(c.status().map(|s| s.success()).unwrap_or(false))
+    match c.spawn() {
+        Ok(child) => match wait_output(child, QUICK) {
+            Ok(_) => Ok(true),
+            Err(e) if e.contains("took too long") => Err(e),
+            Err(_) => Ok(false),
+        },
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 pub fn gh_setup(what: &str) -> Result<(), String> {

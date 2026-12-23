@@ -156,6 +156,11 @@ def checksums_are_signed_and_the_secret_stays_out() -> None:
         fail("make-release.bat does not check the signature before publishing")
     if '-AppRoot "%HERE%"' not in release or "release-notes.ps1" not in release:
         fail("make-release.bat does not call release-notes.ps1 with -AppRoot")
+    if "verify_release.py" not in release:
+        fail("make-release.bat does not verify release artifacts before publishing")
+    apk = (HERE / "build-apk.bat").read_text(encoding="utf-8")
+    if "test-key-signing" not in apk:
+        fail("build-apk.bat does not leave a test-key marker")
     if '"%REL%\\SHA256SUMS.txt.minisig"' not in release:
         fail("make-release.bat does not upload SHA256SUMS.txt.minisig")
     if "SHA256SUMS.txt.minisig" not in notes or "SHA256SUMS.txt.minisig" not in projects:
