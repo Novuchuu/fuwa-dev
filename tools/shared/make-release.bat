@@ -101,7 +101,7 @@ if not errorlevel 1 (
 set "REL=%HERE%\release\%VER%"
 if not exist "%REL%" mkdir "%REL%"
 set "NOTES=%REL%\notes.md"
-powershell -NoProfile -ExecutionPolicy Bypass -File "%HERE%\tools\release-notes.ps1" -Version %VER% -Out "%NOTES%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0release-notes.ps1" -AppRoot "%HERE%" -Version %VER% -Out "%NOTES%"
 if errorlevel 1 (
   echo   CHANGELOG.md has no section for %VER% yet. Add one first ^(RELEASING.md, step 2^).
   goto fail

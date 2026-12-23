@@ -12,7 +12,7 @@ Applies to **consumer Fuwa app folders** (with `fuwa-app.json`), not fuwa-dev it
 - Folder is a git checkout of the app’s GitHub repo; working tree should match what will ship (scripts reset to `origin/main` or prompt).
 - `gh auth status` succeeds.
 - `signing\fuwa-release.key` and APK keystore exist where expected; scripts **do not** create the minisign release key.
-- `../fuwa-core` is present and matches GitHub if the app builds against it (Fuwa Dev enforces this on Publish).
+- `../fuwa-core` is present and matches GitHub if the app builds against it (Fuwa Dev **Publish** enforces this, test-key APKs, `SHA256SUMS.txt.minisig`, and duplicate tags — same gates as `make-release.bat`).
 
 ## Version bump
 

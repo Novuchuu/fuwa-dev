@@ -46,7 +46,7 @@ Work from `app/` unless noted. Needs Node.js and Rust (same as Fuwa apps).
 | `python3 tools/shared/test_shared.py` | Guard tests for shared scripts (bump-version, layout, signing wiring). Needs sibling app changelogs if those paths exist on the machine. |
 | `npm run tauri build -- --bundles nsis` | Windows installer (what `tools/updater.ps1` uses). |
 
-**CI:** This repo has **no** GitHub Actions workflow. Rely on local `npm run verify`, `cargo test`, and `test_shared.py` before PRs.
+**CI:** This repo has **no** GitHub Actions workflow. Rely on local `npm run verify`, `cargo test`, and `test_shared.py` before PRs. Fuwa Dev **Publish** refuses test-key APKs, bad `SHA256SUMS.txt.minisig`, and tags that already exist on GitHub (same gates as `make-release.bat`).
 
 ### Fuwa consumer apps (scripts maintained here)
 
