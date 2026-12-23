@@ -106,6 +106,9 @@ def release_notes_pattern_matches_each_changelog() -> None:
         "0.6.0": Path("/agent/repos/fuwa-focus/CHANGELOG.md"),
     }
     for version, path in samples.items():
+        if not path.is_file():
+            print(f"skip release notes {path.parent.name} (no CHANGELOG on this machine)")
+            continue
         body = path.read_text(encoding="utf-8")
         match = re.search(prefix + re.escape(version) + suffix, body)
         if not match or not match.group(1).strip():
@@ -151,6 +154,8 @@ def checksums_are_signed_and_the_secret_stays_out() -> None:
         fail("build-all.bat does not sign after writing SHA256SUMS.txt")
     if 'sign-sums.bat" "%HERE%" "%REL%" verify' not in release:
         fail("make-release.bat does not check the signature before publishing")
+    if '-AppRoot "%HERE%"' not in release or "release-notes.ps1" not in release:
+        fail("make-release.bat does not call release-notes.ps1 with -AppRoot")
     if '"%REL%\\SHA256SUMS.txt.minisig"' not in release:
         fail("make-release.bat does not upload SHA256SUMS.txt.minisig")
     if "SHA256SUMS.txt.minisig" not in notes or "SHA256SUMS.txt.minisig" not in projects:

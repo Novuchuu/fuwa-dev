@@ -547,35 +547,51 @@ pub fn publish_plan(p: &Project) -> PublishPlan {
         .find(|s| !s.git.linked || s.git.behind > 0 || s.git.changes > 0 || s.git.ahead > 0)
         .map(|s| format!("{0} isn't the same as GitHub, so this build may have used an old {0}. Get latest, then Build release again.", s.name))
         .unwrap_or_default();
-    let problem = if p.manifest.repo.is_empty() {
-        "fuwa-app.json doesn't say which GitHub repo (\"repo\")."
-    } else if version.is_empty() {
-        "Couldn't read the version."
-    } else if section.is_none() {
-        "The changelog has no section for this version yet."
-    } else if files.iter().any(|f| !f.ready) {
-        "Some files aren't built yet: Build release first."
-    } else if !git.linked {
-        "This folder isn't linked to GitHub, so Fuwa Dev can't check the release matches GitHub's code. Use Get latest first."
-    } else if git.behind > 0 {
-        "GitHub has newer code than this folder. Get latest, then Build release again, so the release matches GitHub."
-    } else if git.ahead > 0 || git.changes > 0 {
-        "This folder has changes that aren't on GitHub, so the release wouldn't match GitHub's code. Put them on GitHub first."
-    } else if !shared_problem.is_empty() {
-        shared_problem.as_str()
-    } else if gh == "missing" {
-        "Publishing uses the GitHub CLI, which isn't installed yet."
-    } else if gh == "signin" {
-        "The GitHub CLI isn't signed in yet. It's a one-time step."
+    let built = !files.iter().any(|f| !f.ready);
+    let sig_problem = if built {
+        crate::release_sig::verify_checksum_signature(&projects::release_dir(p, &version)).err()
     } else {
-        ""
+        None
+    };
+    let already_released = built
+        && !p.manifest.repo.is_empty()
+        && !version.is_empty()
+        && crate::git::release_tag_exists(&p.manifest.repo, &version).unwrap_or(false);
+    let problem: String = if p.manifest.repo.is_empty() {
+        "fuwa-app.json doesn't say which GitHub repo (\"repo\").".into()
+    } else if version.is_empty() {
+        "Couldn't read the version.".into()
+    } else if section.is_none() {
+        "The changelog has no section for this version yet.".into()
+    } else if !built {
+        "Some files aren't built yet: Build release first.".into()
+    } else if projects::apk_uses_test_signing_key(p) {
+        "The Android app was signed with the TEST key (signing\\ is missing). Build release again with a release keystore.".into()
+    } else if let Some(e) = sig_problem {
+        format!("The checksum signature isn't valid: {e} Build release again.")
+    } else if already_released {
+        "This version is already released on GitHub. Bump the version first.".into()
+    } else if !git.linked {
+        "This folder isn't linked to GitHub, so Fuwa Dev can't check the release matches GitHub's code. Use Get latest first.".into()
+    } else if git.behind > 0 {
+        "GitHub has newer code than this folder. Get latest, then Build release again, so the release matches GitHub.".into()
+    } else if git.ahead > 0 || git.changes > 0 {
+        "This folder has changes that aren't on GitHub, so the release wouldn't match GitHub's code. Put them on GitHub first.".into()
+    } else if !shared_problem.is_empty() {
+        shared_problem
+    } else if gh == "missing" {
+        "Publishing uses the GitHub CLI, which isn't installed yet.".into()
+    } else if gh == "signin" {
+        "The GitHub CLI isn't signed in yet. It's a one-time step.".into()
+    } else {
+        String::new()
     };
     PublishPlan {
         notes: section.map(|s| projects::release_notes(&s, &names)).unwrap_or_default(),
         version,
         repo: p.manifest.repo.clone(),
         files,
-        problem: problem.to_string(),
+        problem,
         gh: gh.to_string(),
     }
 }

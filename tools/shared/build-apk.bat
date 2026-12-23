@@ -43,6 +43,11 @@ if errorlevel 1 goto fail
 set "APK=%HERE%\app\src-tauri\gen\android\app\build\outputs\apk\universal\release\app-universal-release-unsigned.apk"
 if not exist "%APK%" goto fail
 for /d %%d in ("%ANDROID_HOME%\build-tools\*") do set "BT=%%d"
+if not defined BT (
+  echo   Android build-tools were not found under ANDROID_HOME. >> "%LOG%"
+  echo   Android build-tools were not found under ANDROID_HOME.
+  goto fail
+)
 set "KS=%SIGN%\%SLUG%-release.keystore"
 set "PW=%SIGN%\keystore-password.txt"
 if /i "%MODE%"=="make" (

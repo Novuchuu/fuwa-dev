@@ -12,6 +12,7 @@ use tauri_plugin_dialog::DialogExt;
 
 mod git;
 mod projects;
+mod release_sig;
 mod runner;
 
 use projects::Project;

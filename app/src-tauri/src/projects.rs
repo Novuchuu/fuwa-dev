@@ -396,6 +396,13 @@ pub fn release_dir(p: &Project, version: &str) -> PathBuf {
     p.dir.join(p.manifest.fill(&p.manifest.release_dir, version))
 }
 
+/// `build-apk.bat` logs this when the APK is signed with the test key.
+pub fn apk_uses_test_signing_key(p: &Project) -> bool {
+    std::fs::read_to_string(p.dir.join("apk").join("build-log.txt"))
+        .map(|t| t.contains("No release key found"))
+        .unwrap_or(false)
+}
+
 pub fn release_files(p: &Project, version: &str) -> Vec<ReleaseFile> {
     let dir = release_dir(p, version);
     p.manifest
@@ -577,6 +584,18 @@ mod tests {
         assert!(changelog_section("## 0.20.0\n- x", "0.2.0").is_none());
         let notes = release_notes("- Select all.", &["a.apk".into(), "SHA256SUMS.txt".into()]);
         assert_eq!(notes, "- Select all.\n\n### Downloads\n- `a.apk`\n- `SHA256SUMS.txt`\n");
+    }
+
+    #[test]
+    fn apk_test_key_is_detected_from_the_build_log() {
+        let root = tmp("apkkey");
+        let d = app(&root, "fuwa-note", r#"{"slug":"fuwa-note"}"#);
+        std::fs::create_dir_all(d.join("apk")).unwrap();
+        std::fs::write(d.join("apk/build-log.txt"), "No release key found, signing with the test key.\n").unwrap();
+        let p = load(&d).unwrap();
+        assert!(apk_uses_test_signing_key(&p));
+        std::fs::write(d.join("apk/build-log.txt"), "Done.\n").unwrap();
+        assert!(!apk_uses_test_signing_key(&p));
     }
 
     #[test]

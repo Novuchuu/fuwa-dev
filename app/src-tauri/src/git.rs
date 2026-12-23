@@ -436,6 +436,21 @@ pub fn gh() -> &'static str {
 
 /// Open a console window that installs the GitHub CLI ("install") or signs it in ("signin"). The person sees and
 /// answers it; Fuwa Dev only starts it.
+/// `true` when GitHub already has a release for this tag (same check as make-release.bat).
+pub fn release_tag_exists(repo: &str, version: &str) -> Result<bool, String> {
+    if gh() != "" {
+        return Ok(false);
+    }
+    let tag = format!("v{version}");
+    let mut c = Command::new(tool("gh"));
+    c.args(["release", "view", &tag, "--repo", repo])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    hide_window(&mut c);
+    Ok(c.status().map(|s| s.success()).unwrap_or(false))
+}
+
 pub fn gh_setup(what: &str) -> Result<(), String> {
     let line = match what {
         "install" => "winget install --id GitHub.cli --exact".to_string(),

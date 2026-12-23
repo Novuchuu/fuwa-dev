@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- A release signs `SHA256SUMS.txt` with the minisign release key and publishes `SHA256SUMS.txt.minisig` beside it. The secret stays in `signing\fuwa-release.key`. The scripts do not create a key, and that folder stays gitignored.
+- **Publish** now matches `make-release.bat`: it refuses test-key APKs, bad `SHA256SUMS.txt.minisig`, and versions that already have a GitHub release.
+- `make-release.bat` calls `tools/shared/release-notes.ps1` with `-AppRoot` directly (no per-app wrapper required).
+- `build-apk.bat` stops with a clear error when Android build-tools are missing under `ANDROID_HOME`.
 
 ## 0.2.3 (27 November 2026)
 
