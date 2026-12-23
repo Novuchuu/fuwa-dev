@@ -7,7 +7,7 @@
 <p align="center"><em>One cozy desktop home to build, refresh, and release every Fuwa app on your PC.</em></p>
 
 <p align="center">
-  <img src="docs/images/fuwa-dev-hero.png" alt="Screenshot of Fuwa Dev’s home screen with Fuwa Focus, Note, and Plan cards">
+  <img src="docs/images/fuwa-dev-hero.png" alt="The Fuwa Dev window">
 </p>
 
 **Fuwa Dev** is Novu’s local-first build and release companion for the Fuwa family — [Fuwa Focus](https://github.com/Novuchuu/fuwa-focus), [Fuwa Note](https://github.com/Novuchuu/fuwa-note), [Fuwa Plan](https://github.com/Novuchuu/fuwa-plan), and whatever sweet app you add next. No accounts, no cloud backends: everything runs on your machine and talks to GitHub only when *you* choose to sync or publish.
