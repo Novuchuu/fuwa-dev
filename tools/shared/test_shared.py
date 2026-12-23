@@ -226,6 +226,8 @@ def bats_point_at_one_core_check() -> None:
     plain = (HERE / "install-plain.bat").read_text(encoding="utf-8")
     if "layout.py\" verify" not in build_all and 'layout.py" verify' not in build_all:
         fail("build-all.bat does not call layout.py verify")
+    if "layout.py\" core" not in build_all and 'layout.py" core' not in build_all:
+        fail("build-all.bat does not call layout.py core")
     for name, text in (("build-all.bat", build_all), ("updater.ps1", updater), ("install-plain.bat", plain)):
         if "fuwa-core" not in text:
             fail(f"{name} does not look for fuwa-core")

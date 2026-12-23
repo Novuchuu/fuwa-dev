@@ -47,6 +47,8 @@ if not exist "%HERE%\..\fuwa-core\src" (
   echo   ..\fuwa-core is missing. Put the fuwa-core folder next to this app.
   goto fail
 )
+python3 "%~dp0layout.py" core "%HERE%"
+if errorlevel 1 goto fail
 cd /d "%APP%"
 set "VER="
 for /f "delims=" %%v in ('node -p "require('./package.json').version"') do set "VER=%%v"
