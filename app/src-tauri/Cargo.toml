@@ -20,6 +20,7 @@ serde_json = "1"
 base64 = "0.22"
 blake2 = "0.10"
 ed25519-dalek = "2"
+sha2 = "0.10"
 # "Add an app": the folder picker.
 tauri-plugin-dialog = "2"
 # One copy of the app at a time.

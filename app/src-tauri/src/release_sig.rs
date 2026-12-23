@@ -3,6 +3,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use blake2::{Blake2b512, Digest as BlakeDigest};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use sha2::Sha256;
 use std::path::Path;
 
 const PUB: &str = include_str!("../../../tools/shared/fuwa-release.pub");
@@ -90,6 +91,40 @@ pub fn verify_checksum_signature(rel: &Path) -> Result<(), String> {
     verify_sums(sums.as_bytes(), &sig, &key)
 }
 
+fn sha256_hex(path: &Path) -> Result<String, String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", Sha256::digest(&data)))
+}
+
+/// Each line in SHA256SUMS.txt must match the file named on that line (build-all.bat layout).
+pub fn verify_checksum_entries(rel: &Path, artifacts: &[String]) -> Result<(), String> {
+    let sums_path = rel.join("SHA256SUMS.txt");
+    let text = read_limited(&sums_path, MAX_SUMS)?;
+    let mut listed = std::collections::HashMap::new();
+    for line in text.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() {
+            continue;
+        }
+        let (hash, name) = line
+            .split_once("  ")
+            .ok_or_else(|| format!("SHA256SUMS.txt has a bad line: {line}"))?;
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("SHA256SUMS.txt has a bad hash.".into());
+        }
+        listed.insert(name.to_string(), hash.to_ascii_lowercase());
+    }
+    for name in artifacts {
+        let expected = listed.get(name).ok_or_else(|| format!("SHA256SUMS.txt doesn't list {name}."))?;
+        let path = rel.join(name);
+        let got = sha256_hex(&path)?;
+        if &got != expected {
+            return Err(format!("{name} doesn't match SHA256SUMS.txt."));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,5 +140,19 @@ mod tests {
         let key = parse_pubkey(PUB).unwrap();
         let err = verify_sums(b"aa\n", "nope\n", &key).unwrap_err();
         assert!(err.contains("minisign"));
+    }
+
+    #[test]
+    fn checksum_lines_must_match_files() {
+        let dir = std::env::temp_dir().join(format!("fuwa-dev-sums-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.bin"), b"ok").unwrap();
+        let hash = format!("{:x}", Sha256::digest(b"ok"));
+        std::fs::write(dir.join("SHA256SUMS.txt"), format!("{hash}  a.bin\n")).unwrap();
+        verify_checksum_entries(&dir, &["a.bin".into()]).unwrap();
+        std::fs::write(dir.join("a.bin"), b"no").unwrap();
+        assert!(verify_checksum_entries(&dir, &["a.bin".into()]).unwrap_err().contains("doesn't match"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

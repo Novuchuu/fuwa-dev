@@ -548,15 +548,27 @@ pub fn publish_plan(p: &Project) -> PublishPlan {
         .map(|s| format!("{0} isn't the same as GitHub, so this build may have used an old {0}. Get latest, then Build release again.", s.name))
         .unwrap_or_default();
     let built = !files.iter().any(|f| !f.ready);
+    let rel = projects::release_dir(p, &version);
     let sig_problem = if built {
-        crate::release_sig::verify_checksum_signature(&projects::release_dir(p, &version)).err()
+        crate::release_sig::verify_checksum_signature(&rel).err()
     } else {
         None
     };
-    let already_released = built
-        && !p.manifest.repo.is_empty()
-        && !version.is_empty()
-        && crate::git::release_tag_exists(&p.manifest.repo, &version).unwrap_or(false);
+    let artifact_names: Vec<String> = files
+        .iter()
+        .filter(|f| f.name != "SHA256SUMS.txt" && f.name != "SHA256SUMS.txt.minisig")
+        .map(|f| f.name.clone())
+        .collect();
+    let sums_problem = if built && sig_problem.is_none() {
+        crate::release_sig::verify_checksum_entries(&rel, &artifact_names).err()
+    } else {
+        None
+    };
+    let tag_check = if built && !p.manifest.repo.is_empty() && !version.is_empty() && gh == "" {
+        Some(crate::git::release_tag_exists(&p.manifest.repo, &version))
+    } else {
+        None
+    };
     let problem: String = if p.manifest.repo.is_empty() {
         "fuwa-app.json doesn't say which GitHub repo (\"repo\").".into()
     } else if version.is_empty() {
@@ -569,8 +581,12 @@ pub fn publish_plan(p: &Project) -> PublishPlan {
         "The Android app was signed with the TEST key (signing\\ is missing). Build release again with a release keystore.".into()
     } else if let Some(e) = sig_problem {
         format!("The checksum signature isn't valid: {e} Build release again.")
-    } else if already_released {
+    } else if let Some(e) = sums_problem {
+        format!("{e} Build release again.")
+    } else if matches!(tag_check, Some(Ok(true))) {
         "This version is already released on GitHub. Bump the version first.".into()
+    } else if let Some(Err(e)) = tag_check {
+        e
     } else if !git.linked {
         "This folder isn't linked to GitHub, so Fuwa Dev can't check the release matches GitHub's code. Use Get latest first.".into()
     } else if git.behind > 0 {

@@ -59,11 +59,14 @@ if /i "%MODE%"=="make" (
     if errorlevel 1 goto fail
   )
   call "%BT%\apksigner.bat" sign --ks "%KS%" --ks-key-alias %ALIAS% --ks-pass "file:%PW%" --out "%OUT%\%SLUG%-latest.apk" "%APK%" >> "%LOG%" 2>&1
+  if not errorlevel 1 if exist "%OUT%\test-key-signing" del /q "%OUT%\test-key-signing"
 ) else (
   if exist "%KS%" (
     call "%BT%\apksigner.bat" sign --ks "%KS%" --ks-key-alias %ALIAS% --ks-pass "file:%PW%" --out "%OUT%\%SLUG%-latest.apk" "%APK%" >> "%LOG%" 2>&1
+    if not errorlevel 1 if exist "%OUT%\test-key-signing" del /q "%OUT%\test-key-signing"
   ) else (
     echo No release key found, signing with the test key. >> "%LOG%"
+    echo test> "%OUT%\test-key-signing"
     call "%BT%\apksigner.bat" sign --ks "%OUT%\debug.keystore" --ks-pass pass:android --out "%OUT%\%SLUG%-latest.apk" "%APK%" >> "%LOG%" 2>&1
   )
 )

@@ -91,8 +91,11 @@ echo     %SLUG%-%VER%-setup.exe
 echo     %SLUG%-%VER%.apk
 echo     SHA256SUMS.txt
 echo     SHA256SUMS.txt.minisig
+set "TESTKEY="
+if exist "%HERE%\apk\test-key-signing" set "TESTKEY=1"
 findstr /c:"No release key found" "%HERE%\apk\build-log.txt" >nul 2>nul
-if not errorlevel 1 (
+if not errorlevel 1 set "TESTKEY=1"
+if defined TESTKEY (
   echo.
   echo   Note: the APK is signed with the TEST key, because signing\ is missing. Don't publish it.
   if /i not "%MODE%"=="nopause" pause

@@ -124,6 +124,12 @@ for %%f in ("%SLUG%-%VER%-setup.exe" "%SLUG%-%VER%.apk" "SHA256SUMS.txt" "SHA256
 )
 call "%~dp0sign-sums.bat" "%HERE%" "%REL%" verify
 if errorlevel 1 goto fail
+python3 "%~dp0verify_release.py" "%HERE%" "%REL%"
+if errorlevel 1 goto fail
+if exist "%HERE%\apk\test-key-signing" (
+  echo   The APK in release\%VER% was signed with the TEST key. Nothing was published.
+  goto fail
+)
 findstr /c:"No release key found" "%HERE%\apk\build-log.txt" >nul 2>nul
 if not errorlevel 1 (
   echo   The APK in release\%VER% was signed with the TEST key. Nothing was published.
