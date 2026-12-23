@@ -55,14 +55,26 @@ def bump_updates_the_version_files() -> None:
         shutil.rmtree(tmp)
 
 
+def _fixture_app_tree(app_root: Path, core_root: Path) -> None:
+    (core_root / "src").mkdir(parents=True, exist_ok=True)
+    (core_root / "package.json").write_text("{}\n")
+    (core_root / "rust").mkdir(parents=True, exist_ok=True)
+    (core_root / "rust" / "Cargo.toml").write_text('[package]\nname = "fuwa-core"\nversion = "0.0.0"\n')
+    tauri = app_root / "app" / "src-tauri"
+    tauri.mkdir(parents=True, exist_ok=True)
+    (tauri / "Cargo.toml").write_text(
+        '[package]\nname = "sample"\nversion = "0.0.0"\n\n[dependencies]\ntauri = "2"\n'
+        'fuwa-core = { path = "../../../fuwa-core/rust" }\n'
+    )
+    (tauri / "src").mkdir(exist_ok=True)
+    (tauri / "src" / "lib.rs").write_text("pub fn ok() {}\n")
+
+
 def layout_finds_core_and_runs_verify() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="fuwa-layout-"))
     try:
         app_root = tmp / "fuwa-plan"
-        (app_root / "app").mkdir(parents=True)
-        core = tmp / "fuwa-core" / "src"
-        core.mkdir(parents=True)
-        (core / "marker.txt").write_text("ok\n")
+        _fixture_app_tree(app_root, tmp / "fuwa-core")
         bin_dir = tmp / "bin"
         bin_dir.mkdir()
         npm = bin_dir / "npm"
@@ -88,7 +100,50 @@ def layout_finds_core_and_runs_verify() -> None:
         missing = subprocess.run([PY, str(HERE / "layout.py"), "core", str(app_root)], capture_output=True, text=True)
         if missing.returncode == 0:
             fail("missing core was reported as present")
+        hollow = Path(tempfile.mkdtemp(prefix="fuwa-hollow-"))
+        try:
+            app_only = hollow / "fuwa-sample"
+            (app_only / "app" / "src-tauri").mkdir(parents=True)
+            (hollow / "fuwa-core" / "src").mkdir(parents=True)
+            bad = subprocess.run([PY, str(HERE / "layout.py"), "verify", str(app_only)], capture_output=True, text=True)
+            if bad.returncode == 0 or "package.json" not in bad.stderr:
+                fail(f"verify should reject hollow fuwa-core: {bad.stderr}")
+        finally:
+            shutil.rmtree(hollow)
         print("layout.py finds ../fuwa-core and runs npm run verify in the app")
+    finally:
+        shutil.rmtree(tmp)
+
+
+def ci_check_catches_deps_and_plugins() -> None:
+    tmp = Path(tempfile.mkdtemp(prefix="fuwa-ci-"))
+    try:
+        app_root = tmp / "fuwa-sample"
+        _fixture_app_tree(app_root, tmp / "fuwa-core")
+        ok = subprocess.run([PY, str(HERE / "ci_check.py"), str(app_root)], capture_output=True, text=True)
+        if ok.returncode != 0:
+            fail(ok.stderr or ok.stdout)
+        cargo = app_root / "app" / "src-tauri" / "Cargo.toml"
+        cargo.write_text(
+            cargo.read_text()
+            + '\ntauri-plugin-dialog = "2"\n'
+        )
+        (app_root / "app" / "src" / "pages").mkdir(parents=True)
+        (app_root / "app" / "src" / "pages" / "x.svelte").write_text(
+            "import { open } from '@tauri-apps/plugin-dialog';\n"
+        )
+        bad = subprocess.run([PY, str(HERE / "ci_check.py"), str(app_root)], capture_output=True, text=True)
+        if bad.returncode == 0:
+            fail("ci_check should refuse npm plugin without Rust wiring")
+        if "tauri_plugin_" not in bad.stderr:
+            fail(bad.stderr)
+        focus = Path("/agent/repos/fuwa-focus")
+        if focus.is_dir() and (focus.parent / "fuwa-core").is_dir():
+            live = subprocess.run([PY, str(HERE / "ci_check.py"), str(focus)], capture_output=True, text=True)
+            if live.returncode != 0:
+                fail(live.stderr or live.stdout)
+            print("ci_check passes fuwa-focus against sibling fuwa-core")
+        print("ci_check catches path, core layout, and plugin mismatches")
     finally:
         shutil.rmtree(tmp)
 
@@ -180,6 +235,7 @@ def bats_point_at_one_core_check() -> None:
 if __name__ == "__main__":
     bump_updates_the_version_files()
     layout_finds_core_and_runs_verify()
+    ci_check_catches_deps_and_plugins()
     release_notes_pattern_matches_each_changelog()
     bats_point_at_one_core_check()
     checksums_are_signed_and_the_secret_stays_out()
