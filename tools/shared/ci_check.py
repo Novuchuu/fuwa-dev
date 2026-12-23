@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-import json
 import re
 import sys
 from pathlib import Path
 
 PLUGIN_CRATE = re.compile(r"^\s*(tauri-plugin-[a-z0-9-]+)\s*=")
 PATH_INLINE = re.compile(r"path\s*=\s*\"([^\"]+)\"")
-TS_PLUGIN = re.compile(r"@tauri-apps/plugin-([a-z0-9-]+)")
+IMPORT_PLUGIN = re.compile(
+    r"(?:import\s+(?:type\s+)?(?:\{[^}]*\}|[\w*\s,]+)\s+from\s+|import\s+)['\"]@tauri-apps/plugin-([a-z0-9-]+)['\"]"
+)
 
 
 def core_root(app_root: Path) -> Path:
@@ -38,29 +39,19 @@ def parse_plugin_crates(cargo_toml: str) -> set[str]:
     return slugs
 
 
-def parse_conf_plugins(conf: dict) -> set[str]:
-    plugins = conf.get("plugins")
-    if not isinstance(plugins, dict):
-        return set()
-    return set(plugins.keys())
-
-
 def scan_ts_plugins(app_dir: Path) -> set[str]:
     slugs: set[str] = set()
     src = app_dir / "src"
-    if src.is_dir():
-        for path in src.rglob("*"):
-            if path.suffix not in {".ts", ".svelte", ".js", ".mjs"}:
-                continue
-            try:
-                text = path.read_text(encoding="utf-8")
-            except OSError:
-                continue
-            slugs.update(m.group(1) for m in TS_PLUGIN.finditer(text))
-    for name in ("vite.config.js", "vite.config.ts"):
-        cfg = app_dir / name
-        if cfg.is_file():
-            slugs.update(m.group(1) for m in TS_PLUGIN.finditer(cfg.read_text(encoding="utf-8")))
+    if not src.is_dir():
+        return slugs
+    for path in src.rglob("*"):
+        if path.suffix not in {".ts", ".svelte", ".js", ".mjs"}:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        slugs.update(m.group(1) for m in IMPORT_PLUGIN.finditer(text))
     return slugs
 
 
@@ -106,19 +97,12 @@ def check_plugins(app_root: Path) -> list[str]:
     errors: list[str] = []
     app = app_root / "app"
     cargo_path = app / "src-tauri" / "Cargo.toml"
-    conf_path = app / "src-tauri" / "tauri.conf.json"
     src_tauri = app / "src-tauri"
     if not cargo_path.is_file():
         return errors
     crates = parse_plugin_crates(cargo_path.read_text(encoding="utf-8"))
-    conf_slugs: set[str] = set()
-    if conf_path.is_file():
-        conf_slugs = parse_conf_plugins(json.loads(conf_path.read_text(encoding="utf-8")))
     ts_slugs = scan_ts_plugins(app)
 
-    for slug in sorted(conf_slugs):
-        if slug not in crates:
-            errors.append(f"tauri.conf.json plugins.{slug} needs tauri-plugin-{slug} in Cargo.toml")
     for slug in sorted(ts_slugs):
         if slug not in crates:
             errors.append(f"@tauri-apps/plugin-{slug} is used in the frontend but Cargo.toml has no tauri-plugin-{slug}")

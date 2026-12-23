@@ -54,7 +54,7 @@ Run from the **app root** (folder containing `fuwa-app.json`), on Novu’s Windo
 
 | Command | Purpose |
 | --- | --- |
-| `tools\shared\build-all.bat verify APPDIR` or app’s `build-all.bat verify` | `layout.py` / `ci_check.py` ensure `../fuwa-core` is complete, path deps resolve, and Tauri plugins match; then runs `npm run verify` in `app/`. |
+| `tools\shared\build-all.bat verify APPDIR` or app’s `build-all.bat verify` | `layout.py` / `ci_check.py` ensure `../fuwa-core` is complete, path deps resolve, and frontend `@tauri-apps/plugin-*` imports match Cargo/Rust; then runs `npm run verify` in `app/`. |
 | `build-all.bat` / `build-all.bat nopause` | NSIS installer + signed APK → `release\<version>\`, writes and minisigns `SHA256SUMS.txt`. |
 | `build-apk.bat make SLUG` / `test` | APK only; `make` may create `signing\<slug>-release.keystore` once; `test` uses release keystore or falls back to test key. |
 | `tools\shared\bump-version.py X.Y.Z` | Bumps version in `app/package.json`, lockfile, `tauri.conf.json`, `Cargo.toml` `[package]` only. |
